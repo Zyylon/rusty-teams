@@ -1612,9 +1612,12 @@ impl AppState {
                         let mut updates = Vec::with_capacity(presences.len());
                         let mut details = Vec::with_capacity(presences.len());
                         for presence in presences {
+                            let hide_offline_badge = presence.availability == "Offline"
+                                && presence.device_type.is_none();
                             details.push((
                                 presence.user_id.clone(),
                                 presence.is_off_work(),
+                                hide_offline_badge,
                                 presence.last_active_at,
                             ));
                             updates.push(PresenceUpdate {
@@ -1636,11 +1639,14 @@ impl AppState {
                 };
                 let _ = this.update(cx, |state, cx| {
                     let mut detail_changed = false;
-                    for (user_id, off_work, last_active_at) in details {
+                    for (user_id, off_work, hide_offline_badge, last_active_at) in details {
                         detail_changed |=
                             state
                                 .directory
                                 .set_presence_detail(&user_id, off_work, last_active_at);
+                        detail_changed |= state
+                            .directory
+                            .set_hide_offline_badge(&user_id, hide_offline_badge);
                     }
                     state.apply_personal_presence(updates, cx);
                     if detail_changed || state.directory.settle_presence(&ids) {
