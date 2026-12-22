@@ -27,8 +27,14 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
             let id = user_id?;
             let mri = if id.starts_with("8:") {
                 id
-            } else if id.starts_with("live:") || id.starts_with(".cid.") {
+            } else if id.starts_with("live:") {
                 format!("8:{id}")
+            } else if id.starts_with(".cid.")
+                || (chat.id.starts_with("19:uni01_")
+                    && !id.contains(':')
+                    && uuid::Uuid::try_parse(&id).is_err())
+            {
+                format!("8:live:{id}")
             } else {
                 format!("{ORGID_PREFIX}{id}")
             };
