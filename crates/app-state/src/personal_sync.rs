@@ -26,7 +26,7 @@ use teams_core::{CoreEvent, chat_record, message_record};
 use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
-const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const SYNC_INTERVAL: Duration = Duration::from_secs(5);
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 /// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
 const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);

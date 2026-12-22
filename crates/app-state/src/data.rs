@@ -17,8 +17,8 @@ const FAVORITES_KIND_MARKER: &str = "favorite";
 const RECENT_KIND_MARKER: &str = "recent";
 const MEETING_KIND_MARKER: &str = "meeting";
 const MUTED_KIND_MARKER: &str = "muted";
-const PRESENCE_MAX_AGE: Duration = Duration::from_secs(60);
-const PUSHED_PRESENCE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+const PRESENCE_MAX_AGE: Duration = Duration::from_secs(30);
+const PUSHED_PRESENCE_MAX_AGE: Duration = Duration::from_secs(45);
 const MEMBER_FACE_LIMIT: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
