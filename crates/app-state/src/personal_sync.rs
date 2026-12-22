@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
     PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_folders,
-    fetch_messages, fetch_thread, fetch_updates, sync_token_from_updates,
+    fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chatsvc::{Folder, FolderKind, Folders};
 use chrono::{DateTime, Utc};
@@ -1286,8 +1286,8 @@ async fn fetch_changed_messages(
         })));
     }
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
-        let messages = fetch_messages(lane, &chat_id).await;
-        (chat_id, messages)
+        let page = fetch_messages_page(lane, &chat_id, None).await;
+        (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
         done += 1;
@@ -1298,8 +1298,8 @@ async fn fetch_changed_messages(
                 total,
             })));
         }
-        let natives = match answer {
-            Ok(messages) => messages,
+        let page = match answer {
+            Ok(page) => page,
             Err(error) => {
                 log::warn!("personal messages for {chat_id}: {error}");
                 if refused(&error) {
@@ -1308,7 +1308,8 @@ async fn fetch_changed_messages(
                 continue;
             }
         };
-        let records: Vec<_> = natives
+        let records: Vec<_> = page
+            .messages
             .iter()
             .filter_map(|native| {
                 let graph = graph_message(&chat_id, native)?;
@@ -1320,6 +1321,14 @@ async fn fetch_changed_messages(
                 log::warn!("personal messages for {chat_id} not stored: {error}");
                 continue;
             }
+            let oldest = records.iter().map(|r| r.created_at).min();
+            let _ = store.update_sync_state(&chat_id, |state| {
+                if state.older_cursor.is_none() && state.oldest_loaded.is_none() {
+                    state.older_cursor = page.next_url.clone();
+                    state.has_more = page.next_url.is_some();
+                    state.oldest_loaded = oldest;
+                }
+            });
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
                 conversation_id: chat_id.clone(),
             }));
@@ -1330,6 +1339,51 @@ async fn fetch_changed_messages(
         let _ = events.send(BackendEvent::SyncProgress(None));
     }
     read
+}
+
+/// Loads one older page of messages for a personal chat on demand when the user scrolls up,
+/// storing the fetched messages in SQLite so future opens are served from cache.
+pub async fn load_older_personal(
+    session: Session,
+    store: Arc<Store>,
+    conversation_id: String,
+) -> teams_core::Result<Vec<store::MessageRecord>> {
+    let cursor = store
+        .sync_state(&conversation_id)
+        .ok()
+        .flatten()
+        .and_then(|state| state.older_cursor);
+    let Some(cursor) = cursor else {
+        return Ok(Vec::new());
+    };
+    let transport = PersonalCookieTransport::new(&session);
+    let page = fetch_messages_page(&transport, &conversation_id, Some(&cursor))
+        .await
+        .map_err(|error| teams_core::Error::Chatsvc(error))?;
+    let records: Vec<_> = page
+        .messages
+        .iter()
+        .filter_map(|native| {
+            let graph = graph_message(&conversation_id, native)?;
+            message_record(&conversation_id, &graph)
+        })
+        .collect();
+    if !records.is_empty() {
+        store.upsert_messages(&records)?;
+    }
+    let oldest = records.iter().map(|r| r.created_at).min();
+    let _ = store.update_sync_state(&conversation_id, |state| {
+        state.older_cursor = page.next_url.clone();
+        state.has_more = page.next_url.is_some();
+        if let Some(oldest) = oldest {
+            state.oldest_loaded = Some(
+                state
+                    .oldest_loaded
+                    .map_or(oldest, |existing| existing.min(oldest)),
+            );
+        }
+    });
+    Ok(records)
 }
 
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
