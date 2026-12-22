@@ -310,6 +310,7 @@ pub async fn upload_audio(
             PERSONAL_COOKIE_FETCH,
             &args,
             upload_allowance(bytes),
+            true,
         )
         .await?;
     let answer = skype_fetch_answer(answer);
