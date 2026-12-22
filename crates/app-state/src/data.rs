@@ -437,6 +437,7 @@ impl Directory {
         self.device_types.get(user_id).map(String::as_str)
     }
 
+
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
         let base = if presence.kind() == PresenceKind::Offline && self.off_work.contains(user_id) {
             "Teams is off".to_owned()
