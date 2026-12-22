@@ -305,18 +305,23 @@ impl Inner {
         links
     }
 
-    pub(crate) fn participant(&self, participant_id: &str) -> Participant {
-        let mri = if self.config.personal {
+    pub(crate) fn own_mri(&self) -> String {
+        if self.config.personal {
             if self.identity.object_id.starts_with("8:") {
                 self.identity.object_id.clone()
+            } else if let Some(rest) = self.identity.object_id.strip_prefix("live:") {
+                format!("8:live:{rest}")
             } else {
                 format!("8:live:{}", self.identity.object_id)
             }
         } else {
             format!("8:orgid:{}", self.identity.object_id)
-        };
+        }
+    }
+
+    pub(crate) fn participant(&self, participant_id: &str) -> Participant {
         Participant {
-            mri,
+            mri: self.own_mri(),
             display_name: self.identity.display_name.clone(),
             endpoint_id: self.endpoint().endpoint_id,
             participant_id: participant_id.to_owned(),
