@@ -11,6 +11,9 @@ use tokio::task::JoinSet;
 use crate::error::{Error, Result};
 
 pub const TOKENS_URL: &str = "https://teams.microsoft.com/trap/tokens";
+/// Consumer TRAP relay token endpoint used by personal Teams Free (`teams.live.com`)
+/// with `X-Skypetoken` and `api-version: 2`.
+pub const PERSONAL_TOKENS_URL: &str = "https://edge.skype.com/trap/tokens";
 /// Global Traffic Manager endpoint so DNS routes to the nearest Teams media relay pool by default.
 pub const DEFAULT_RELAY_HOST: &str = "gateway-world.az.relay.teams.cloud.microsoft";
 pub const RELAY_HOST_ENV: &str = "TEAMS_RELAY_HOST";

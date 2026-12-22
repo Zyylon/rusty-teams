@@ -27,13 +27,20 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const TEAMS_HOSTS: [HostRule; 2] = [
+const TEAMS_HOSTS: [HostRule; 5] = [
     HostRule::Domain("teams.microsoft.com"),
     HostRule::Domain("teams.microsoft.us"),
+    HostRule::Exact("api.flightproxy.skype.com"),
+    HostRule::Exact("edge.skype.com"),
+    HostRule::Exact("teams.live.com"),
 ];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
+/// Consumer calling flightproxy prefix used by personal Teams Free (`teams.live.com`).
+pub const FLIGHTPROXY_CP: &str = "https://api.flightproxy.skype.com/api/v2/cp";
+/// Consumer conversation-controller start URL (`POST` with `X-Skypetoken`).
+pub const PERSONAL_CPCONV_URL: &str = "https://api.flightproxy.skype.com/api/v2/cpconv";
 /// The parts of a conversation answer Teams applies like a conversationUpdate when the answer
 /// arrives (`processConversationServiceResponse` in the web client).
 const MEETING_STATE_KEYS: [&str; 2] = ["meetingDetails", "meetingStates"];
@@ -203,13 +210,18 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
+    routed_url_with_base(url, FLIGHTPROXY_EP)
+}
+
+/// Same as [`routed_url`], parameterized for work (`FLIGHTPROXY_EP`) vs personal (`FLIGHTPROXY_CP`).
+pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String> {
     let parsed = plain_https(url)?;
     let host = parsed.host_str().unwrap_or_default();
     if !is_backend_host(host) {
         return Ok(trusted_teams_url(url)?.into());
     }
     let path = &parsed[Position::BeforePath..];
-    Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+    Ok(format!("{flightproxy_base}/{host}{path}"))
 }
 
 const FAILURE_BODY_CHARS: usize = 240;

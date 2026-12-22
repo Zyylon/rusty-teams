@@ -431,7 +431,22 @@ impl Directory {
                 _ => presence.kind().label(),
             }
         };
-        if presence.kind() != PresenceKind::Available
+        let show_last_seen = matches!(
+            presence.kind(),
+            PresenceKind::Away | PresenceKind::Offline | PresenceKind::OutOfOffice
+        ) && !matches!(
+            (presence, self.activity.get(user_id)),
+            (
+                Presence::Live(_),
+                Some(
+                    Activity::InACall
+                        | Activity::InAConferenceCall
+                        | Activity::InAMeeting
+                        | Activity::Presenting
+                )
+            )
+        );
+        if show_last_seen
             && let Some(when) = self
                 .last_active
                 .get(user_id)
@@ -1229,6 +1244,44 @@ mod tests {
             assert!(directory.set_activity("ada", None));
             assert_eq!(directory.status_label("ada", live), "Busy");
         }
+    }
+
+    #[test]
+    fn last_seen_hidden_for_busy_and_in_call_presence() {
+        let mut directory = Directory::default();
+        let ten_min_ago = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+        directory.last_active.insert("ada".to_owned(), ten_min_ago);
+
+        directory.set_activity("ada", Some(Activity::InACall));
+        assert_eq!(
+            directory.status_label("ada", Presence::Live(PresenceKind::Busy)),
+            "In a call"
+        );
+        directory.set_activity("ada", Some(Activity::InAMeeting));
+        assert_eq!(
+            directory.status_label("ada", Presence::Live(PresenceKind::Busy)),
+            "In a meeting"
+        );
+        directory.set_activity("ada", Some(Activity::Presenting));
+        assert_eq!(
+            directory.status_label("ada", Presence::Live(PresenceKind::DoNotDisturb)),
+            "Presenting"
+        );
+        directory.set_activity("ada", None);
+        assert_eq!(
+            directory.status_label("ada", Presence::Live(PresenceKind::Busy)),
+            "Busy"
+        );
+        assert!(
+            directory
+                .status_label("ada", Presence::Live(PresenceKind::Away))
+                .starts_with("Away · Last seen ")
+        );
+        assert!(
+            directory
+                .status_label("ada", Presence::Live(PresenceKind::Offline))
+                .starts_with("Offline · Last seen ")
+        );
     }
 
     fn folder(id: &str, kind: FolderKind, ids: &[&str]) -> FolderInfo {

@@ -2241,7 +2241,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_slow_request_holds_up_only_its_own_lane() {
-        let lanes = [0, 1, 2, 3];
+        let lanes: [i32; LANES] = std::array::from_fn(|i| i as i32);
         let ids: Vec<String> = (0..12).map(|id| id.to_string()).collect();
         let used: Vec<(String, i32)> = on_lanes(&lanes, ids, async |lane, id: String| {
             let wait = if id == "0" { 200 } else { 1 };
