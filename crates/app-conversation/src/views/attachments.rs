@@ -1,4 +1,4 @@
-use super::file_badge::{file_badge, kind_description};
+use super::file_badge::{file_badge_for_name, kind_description};
 use crate::i18n::tr;
 use crate::views::image_memory::{bounded, preview};
 use std::rc::Rc;
@@ -484,7 +484,7 @@ fn file_view(
             })
             .into_any_element()
     } else {
-        file_badge(card.kind, FILE_BADGE_SIZE).into_any_element()
+        file_badge_for_name(card.kind, &card.name, FILE_BADGE_SIZE).into_any_element()
     };
     let content_col: AnyElement = if is_voice {
         let (elapsed, total) = voice_progress.unwrap_or((0.0, total_secs));
