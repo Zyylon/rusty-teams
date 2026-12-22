@@ -725,6 +725,9 @@ impl AppShell {
             .detach();
         cx.observe(&sidebar, |this, _, cx| this.save_view_soon(cx))
             .detach();
+        #[cfg(target_os = "linux")]
+        cx.observe(&shell.notifications, |_, _, cx| cx.notify())
+            .detach();
         // The window can close into the tray long before the app quits.
         cx.on_app_quit(|this, cx| {
             this.save_last_view(cx);
@@ -1946,6 +1949,20 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .when(!self.splash.is_up(), |shell| {
+                #[cfg(target_os = "linux")]
+                {
+                    shell.children(super::in_app_toasts::render_in_app_toasts(
+                        &self.notifications,
+                        window,
+                        cx,
+                    ))
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    shell
+                }
+            })
             .child(crate::frame_log::probe("last"))
     }
 }

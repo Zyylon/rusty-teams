@@ -4,7 +4,7 @@ use app_base::notify::wake::Waker;
 
 use super::rules::{ChatKind, Incoming, Preview};
 
-pub const MAX_VISIBLE: usize = 3;
+pub const MAX_VISIBLE: usize = 5;
 pub const MESSAGE_DURATION: Duration = Duration::from_secs(6);
 pub const MENTION_DURATION: Duration = Duration::from_secs(10);
 pub const MAX_TOTAL: Duration = Duration::from_secs(20);

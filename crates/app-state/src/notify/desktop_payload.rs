@@ -96,7 +96,7 @@ pub fn message_payload(
     } else {
         text.preview.clone()
     };
-    let summary = if let Some(agent) = &model.agent {
+    let mut summary = if let Some(agent) = &model.agent {
         if agent.title.is_empty() {
             text.title.clone()
         } else {
@@ -105,6 +105,9 @@ pub fn message_payload(
     } else {
         text.title.clone()
     };
+    if model.count > 1 && model.agent.is_none() && !model.status_change {
+        summary = format!("{summary} ({})", model.count);
+    }
     let mention = model.mentions_me;
     let timeout_ms = if mention {
         MENTION_DURATION.as_millis() as i32

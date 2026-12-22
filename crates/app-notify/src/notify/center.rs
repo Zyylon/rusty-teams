@@ -384,6 +384,14 @@ impl NotificationCenter {
         self.stack.get(id)
     }
 
+    pub fn visible_toasts(&self) -> &[ToastModel] {
+        self.stack.visible()
+    }
+
+    pub fn preview_enabled(&self) -> bool {
+        shows_preview(&self.settings)
+    }
+
     pub fn queued_count(&self) -> usize {
         self.stack.queued_count()
     }
@@ -1858,6 +1866,26 @@ impl NotificationCenter {
     #[cfg(target_os = "linux")]
     fn sync_desktop(&mut self, cx: &mut Context<Self>) {
         if self.desktop.is_none() {
+            return;
+        }
+        // Hybrid mode on Linux: while the main window is focused, AppShell renders the rich
+        // stacked in-app toast cards instead of single-slot GNOME banners.
+        if cx.active_window().is_some() {
+            let mut close = std::mem::take(&mut self.desktop_close);
+            for previous in &self.desktop_published {
+                if previous.starts_with("message:") {
+                    close.push(previous.clone());
+                }
+            }
+            close.sort();
+            close.dedup();
+            let withdraw = std::mem::take(&mut self.desktop_withdraw);
+            if let Some(desktop) = &self.desktop
+                && (!close.is_empty() || !withdraw.is_empty())
+            {
+                desktop.sync(Vec::new(), close, withdraw);
+            }
+            self.desktop_published.retain(|k| !k.starts_with("message:"));
             return;
         }
         let preview_on = shows_preview(&self.settings);

@@ -1,5 +1,6 @@
 pub mod cold_start_email;
 pub mod connection_banner;
+pub mod in_app_toasts;
 pub mod manage_team_page;
 #[cfg(test)]
 mod message_context_menu_tests;
