@@ -204,64 +204,15 @@ impl CallLauncher {
     }
 
     /// Starts the personal Teams Free calling engine from an already-connected personal
-    /// `Session` (e.g. from `BackendEvent::PersonalSession`).
+    /// `Session` (e.g. from `BackendEvent::PersonalSession`), opening a dedicated second CDP
+    /// connection for `poll_session` so broker long-polls never block `leave` / `renegotiate`.
     pub fn start_personal_from_session(
         session: Session,
         ringable: bool,
         identity: calling::signaling::SelfIdentity,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
-        let launcher = Arc::new(CallLauncher {
-            engine: watch::channel(None).0,
-            starts: Arc::default(),
-            default_camera: Mutex::new(DeviceChoice::SystemDefault),
-            default_mic: Mutex::new(MicSettings::default()),
-        });
-        let running = launcher.clone();
-        crate::runtime::handle().spawn(async move {
-            let Some((engine, mut events)) = start_with_retry(
-                || {
-                    let session = session.clone();
-                    let identity = identity.clone();
-                    async move {
-                        let dump_dir = crate::support::call_dumps_dir();
-                        let config = EngineConfig {
-                            ringable,
-                            personal: true,
-                            wait_for_background: true,
-                            dump_dir,
-                            ..EngineConfig::default()
-                        };
-                        let (engine, events) = CallEngine::start_personal(
-                            session.clone(),
-                            session,
-                            config,
-                            identity,
-                        )
-                        .await?;
-                        Ok::<_, calling::Error>((engine, events))
-                    }
-                },
-                &running.starts,
-                start_refused,
-                &START_RETRY_STEPS,
-                START_RETRY_STEADY,
-            )
-            .await
-            else {
-                return;
-            };
-            crate::diagnostics::record(
-                "calls: personal engine ready (go.trouter.skype.com / cpconv)",
-            );
-            engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
-            engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
-            running.engine.send_replace(Some(engine));
-            while let Some(event) = events.recv().await {
-                on_event(event);
-            }
-        });
-        launcher
+        Self::start_personal(session.transport(), ringable, identity, on_event)
     }
 
     fn engine(&self) -> Option<CallEngine> {

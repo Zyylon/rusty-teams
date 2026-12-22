@@ -3,7 +3,6 @@ use std::time::Instant;
 use calling::{IncomingRing, RingSignal, RingState};
 use chrono::{DateTime, Utc};
 
-const ORGID_PREFIX: &str = "8:orgid:";
 
 #[derive(Debug, Clone)]
 pub struct RingEntry {
