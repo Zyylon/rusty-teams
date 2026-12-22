@@ -2371,7 +2371,11 @@ impl AppState {
                         if let Some(launcher) = self.call_launcher.take() {
                             launcher.shutdown();
                         }
+                        let had_rings = !self.rings.is_empty();
                         self.rings = Rings::default();
+                        if had_rings {
+                            cx.emit(AppEvent::Ring);
+                        }
                     }
                     self.personal_realtime_started = false;
                     self.personal_realtime_generation =
@@ -2705,7 +2709,11 @@ impl AppState {
                 if let Some(launcher) = self.call_launcher.take() {
                     launcher.shutdown();
                 }
+                let had_rings = !self.rings.is_empty();
                 self.rings = Rings::default();
+                if had_rings {
+                    cx.emit(AppEvent::Ring);
+                }
                 self.ensure_personal_call_launcher(cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
