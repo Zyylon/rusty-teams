@@ -269,6 +269,8 @@ pub struct Composer {
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
     carry_images_into: Option<String>,
+    preserve_stored_draft: Option<String>,
+    kept_target_draft: Option<String>,
     draft_save: Option<Task<()>>,
     draft_writes: drafts::DraftWrites,
     saved_images: Option<drafts::ImageFingerprint>,
@@ -423,6 +425,8 @@ impl Composer {
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
             carry_images_into: None,
+            preserve_stored_draft: None,
+            kept_target_draft: None,
             draft_save: None,
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
@@ -1187,6 +1191,7 @@ impl Composer {
         self.set_placeholder(&tr("composer.placeholder"), window, cx);
         if self.conversation_id.as_deref() != Some(conversation_id) {
             self.save_draft_now(cx);
+            self.preserve_stored_draft = None;
             self.draft_save = None;
             self.saved_images = None;
             self.draft_before_edit = None;
@@ -1216,10 +1221,15 @@ impl Composer {
             self.format_popup = None;
             self.format_overflow = false;
             self.reset_importance();
+            let kept_draft = self.kept_target_draft.take().as_deref() == Some(conversation_id);
             if !carry {
                 self.load_stored_draft(window, cx);
+            } else if kept_draft {
+                self.preserve_stored_draft = Some(conversation_id.to_owned());
             }
             cx.notify();
+        } else {
+            self.carry_images_into = None;
         }
     }
 
@@ -1460,6 +1470,8 @@ impl Composer {
         self.close_announcement(window, cx);
         if was_editing {
             self.restore_draft_before_edit(window, cx);
+        } else if self.preserve_stored_draft.is_some() {
+            self.load_stored_draft(window, cx);
         }
         cx.emit(ComposerEvent::Submit(Box::new(outgoing)));
         cx.notify();
