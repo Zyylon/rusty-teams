@@ -593,7 +593,8 @@ async fn start_engine(
         .get_or_try_init(|| async move {
             let session =
                 Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
-            let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
+            let poll_session =
+                Session::with_transport(transport, SessionConfig::for_app()).await?;
             Ok::<_, calling::Error>((session, poll_session))
         })
         .await?
@@ -634,8 +635,9 @@ async fn start_personal_engine(
     let (session, poll_session) = sessions
         .get_or_try_init(|| async move {
             let session =
-                Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
-            let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
+                Session::with_transport(transport.clone(), SessionConfig::for_personal()).await?;
+            let poll_session =
+                Session::with_transport(transport, SessionConfig::for_personal()).await?;
             Ok::<_, calling::Error>((session, poll_session))
         })
         .await?
