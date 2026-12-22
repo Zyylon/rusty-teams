@@ -21,6 +21,8 @@ const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("api.flightproxy.skype.com"),
     HostRule::Exact("edge.skype.com"),
     HostRule::Exact("go.trouter.skype.com"),
+    HostRule::Exact("msgsearch.skype.com"),
+    HostRule::Exact("graph.microsoft.com"),
 ];
 
 pub(super) const PERSONAL_COOKIE_FETCH: &str =

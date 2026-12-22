@@ -34,6 +34,17 @@ pub fn csa_updates_url(token: Option<&str>) -> String {
 /// Middle-tier people lookup (New chat). Needs the page MSAL `mtsvc` bearer plus SkypeToken.
 pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/searchUsers";
 
+/// Consumer message search endpoint (`POST` with `X-Skypetoken`, live-captured from `teams.live.com`).
+pub const MSGSEARCH_QUERY_URL: &str = "https://msgsearch.skype.com/v3/query";
+
+/// Builds the Graph `/shares/u!{base64url}/driveItem/thumbnails/0/c960x540/content` URL
+/// for a OneDrive Personal share URL (`https://1drv.ms/...`).
+pub fn onedrive_share_thumbnail_url(share_url: &str) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(share_url.as_bytes());
+    format!("https://graph.microsoft.com/v1.0/shares/u!{encoded}/driveItem/thumbnails/0/c960x540/content")
+}
+
 /// Notes chat id used by the personal client (self notes).
 pub const NOTES_CONVERSATION_ID: &str = "48:notes";
 

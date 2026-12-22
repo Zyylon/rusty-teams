@@ -14,6 +14,7 @@ pub mod people;
 pub mod presence;
 mod protocol;
 pub mod read_horizon;
+pub mod search;
 
 pub use chat::{
     ChatParityStage, MessagesPage, PersonalMessages, chat_ids_from_updates, delete_message,
@@ -25,8 +26,9 @@ pub use chat::{
 pub use cookie_fetch::PersonalCookieTransport;
 pub use hosts::{
     CHATSVC_CONVERSATIONS, CHATSVC_THREADS, CSA_FOLDERS_URL, CSA_UPDATES, CSA_UPDATES_BASE,
-    NOTES_CONVERSATION_ID, PEOPLE_SEARCH_USERS, PERSONAL_ORIGIN, conversation_properties_url,
-    conversations_backward_url, conversations_page_url, csa_updates_url, messages_url, thread_url,
+    MSGSEARCH_QUERY_URL, NOTES_CONVERSATION_ID, PEOPLE_SEARCH_USERS, PERSONAL_ORIGIN,
+    conversation_properties_url, conversations_backward_url, conversations_page_url,
+    csa_updates_url, messages_url, onedrive_share_thumbnail_url, thread_url,
 };
 pub use media::{
     download_avatar, download_file, download_image, personal_avatar_url, personal_file_url,
@@ -39,3 +41,4 @@ pub use presence::{
 };
 pub use protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 pub use read_horizon::set_read_horizon;
+pub use search::{PersonalSearchHit, search_messages};
