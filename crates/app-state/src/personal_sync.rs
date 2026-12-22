@@ -23,7 +23,7 @@ use teams_core::native::{
 };
 use teams_core::{CoreEvent, chat_record, message_record};
 
-use crate::backend::{BackendEvent, ConnectionState, EventSender};
+use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
@@ -1274,12 +1274,30 @@ async fn fetch_changed_messages(
         .filter(|chat| refresh.contains(&chat.id))
         .collect();
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
-    let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let wanted: Vec<String> = wanted.into_iter().map(|chat| chat.id.clone()).collect();
+    let total = wanted.len();
+    let show_progress = total > 1;
+    let mut done = 0usize;
+    if show_progress {
+        let _ = events.send(BackendEvent::SyncProgress(Some(SyncProgress {
+            phase: "Syncing messages".to_owned(),
+            done: 0,
+            total,
+        })));
+    }
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
         let messages = fetch_messages(lane, &chat_id).await;
         (chat_id, messages)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
+        done += 1;
+        if show_progress {
+            let _ = events.send(BackendEvent::SyncProgress(Some(SyncProgress {
+                phase: "Syncing messages".to_owned(),
+                done,
+                total,
+            })));
+        }
         let natives = match answer {
             Ok(messages) => messages,
             Err(error) => {
@@ -1307,6 +1325,9 @@ async fn fetch_changed_messages(
             }));
         }
         read.insert(chat_id);
+    }
+    if show_progress {
+        let _ = events.send(BackendEvent::SyncProgress(None));
     }
     read
 }
