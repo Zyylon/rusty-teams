@@ -41,6 +41,7 @@ mod rule;
 mod schedule;
 mod slash;
 mod table;
+mod voice;
 
 mod history;
 mod mentions;
@@ -228,6 +229,8 @@ pub struct Composer {
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
+    voice_recording: Option<voice::VoiceRecording>,
+    voice_sending: bool,
     mention_inputs: HashMap<String, MentionInput>,
     mention_counter: usize,
     popup: Option<MentionPopup>,
@@ -378,6 +381,8 @@ impl Composer {
             inline: false,
             reply: None,
             editing: None,
+            voice_recording: None,
+            voice_sending: false,
             mention_inputs: HashMap::new(),
             mention_counter: 0,
             popup: None,
