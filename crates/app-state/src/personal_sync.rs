@@ -577,7 +577,7 @@ async fn sync_once(
     let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
     let previews_changed = if fetched > 0 || !cache.previews_backfilled {
         cache.previews_backfilled = true;
-        backfill_missing_previews(store)
+        backfill_missing_previews(store, &to_read)
     } else {
         false
     };
@@ -1355,14 +1355,27 @@ async fn fetch_changed_messages(
                 log::warn!("personal messages for {chat_id} not stored: {error}");
                 continue;
             }
-            let oldest = records.iter().map(|r| r.created_at).min();
-            let _ = store.update_sync_state(&chat_id, |state| {
-                if state.older_cursor.is_none() && state.oldest_loaded.is_none() {
+            let cached_newest = store
+                .messages(&chat_id, None, 1)
+                .ok()
+                .and_then(|rows| rows.first().map(|row| row.created_at));
+            let oldest = records.iter().map(|record| record.created_at).min();
+            let gap = matches!(
+                (oldest, cached_newest),
+                (Some(page_oldest), Some(newest)) if page_oldest > newest
+            );
+            if let Err(error) = store.update_sync_state(&chat_id, |state| {
+                if (state.older_cursor.is_none() && state.oldest_loaded.is_none()) || gap {
                     state.older_cursor = page.next_url.clone();
                     state.has_more = page.next_url.is_some();
-                    state.oldest_loaded = oldest;
+                    if state.oldest_loaded.is_none() {
+                        state.oldest_loaded = oldest;
+                    }
                 }
-            });
+            }) {
+                log::warn!("personal history cursor for {chat_id} not stored: {error}");
+                continue;
+            }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
                 conversation_id: chat_id.clone(),
             }));
@@ -1406,13 +1419,19 @@ pub async fn load_older_personal(
         })
         .collect();
     if !records.is_empty() {
-        store.upsert_messages(&records)?;
+        if cursor.is_some() {
+            store.upsert_older_messages(&records)?;
+        } else {
+            store.upsert_messages(&records)?;
+        }
     }
-    let oldest = records.iter().map(|r| r.created_at).min();
+    let oldest = records.iter().map(|record| record.created_at).min();
     let has_more = page.next_url.is_some();
-    let _ = store.update_sync_state(&conversation_id, |state| {
-        state.older_cursor = page.next_url.clone();
-        state.has_more = has_more;
+    store.update_sync_state(&conversation_id, |state| {
+        if state.older_cursor == cursor {
+            state.older_cursor = page.next_url.clone();
+            state.has_more = has_more;
+        }
         if let Some(oldest) = oldest {
             state.oldest_loaded = Some(
                 state
@@ -1420,15 +1439,15 @@ pub async fn load_older_personal(
                     .map_or(oldest, |existing| existing.min(oldest)),
             );
         }
-    });
+    })?;
     // When seeding cursor for an already-cached chat, return only newly-discovered older records
     // (or the batch if we had no prior oldest timestamp) so the spinner stops immediately.
     if cursor.is_none()
-        && let Some(prev) = previously_oldest
+        && let Some(previously_oldest) = previously_oldest
     {
         return Ok(records
             .into_iter()
-            .filter(|record| record.created_at < prev)
+            .filter(|record| record.created_at < previously_oldest)
             .collect());
     }
     Ok(records)
@@ -1437,20 +1456,12 @@ pub async fn load_older_personal(
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
 /// for personal chats whose list row arrived with no preview (such as voice notes or deleted
 /// messages). Returns `true` when any chat row changed.
-fn backfill_missing_previews(store: &Store) -> bool {
+fn backfill_missing_previews(store: &Store, pending: &HashSet<String>) -> bool {
     let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
         return false;
     };
     let mut updated = Vec::new();
-    for mut chat in chats {
-        if chat.last_message_deleted
-            || chat
-                .last_message_preview
-                .as_deref()
-                .is_some_and(|text| !text.trim().is_empty())
-        {
-            continue;
-        }
+    for mut chat in chats.into_iter().filter(|chat| !pending.contains(&chat.id)) {
         let Ok(messages) = store.messages(&chat.id, None, 1) else {
             continue;
         };
@@ -1463,12 +1474,30 @@ fn backfill_missing_previews(store: &Store) -> bool {
             continue;
         }
         if latest.deleted {
-            chat.last_message_deleted = true;
-            chat.last_message_preview = None;
-            chat.preview_at = Some(latest.created_at);
-            updated.push(chat);
+            if !chat.last_message_deleted {
+                chat.last_message_deleted = true;
+                chat.last_message_preview = None;
+                chat.preview_at = Some(latest.created_at);
+                updated.push(chat);
+            }
             continue;
         }
+        if !chat.last_message_deleted
+            && chat
+                .last_message_preview
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            continue;
+        }
+        if chat.last_message_deleted
+            && chat
+                .last_message_at
+                .is_some_and(|chat_at| latest.created_at <= chat_at)
+        {
+            continue;
+        }
+        chat.last_message_deleted = false;
         let preview = teams_core::preview_text(&latest.body_html)
             .filter(|text| !text.trim().is_empty())
             .or_else(|| {
@@ -1489,6 +1518,8 @@ fn backfill_missing_previews(store: &Store) -> bool {
             });
         if let Some(preview) = preview {
             chat.last_message_preview = Some(preview);
+            chat.last_message_sender_id = latest.sender_id.clone();
+            chat.last_message_sender_name = latest.sender_name.clone();
             chat.preview_at = Some(latest.created_at);
             updated.push(chat);
         }
