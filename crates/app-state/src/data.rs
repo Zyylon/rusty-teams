@@ -143,6 +143,7 @@ pub struct Directory {
     pub activity: HashMap<String, Activity>,
     pub off_work: HashSet<String>,
     pub hide_offline_badge: HashSet<String>,
+    pub device_types: HashMap<String, String>,
     pub last_active: HashMap<String, String>,
     pub presence_cached: HashMap<String, PresenceKind>,
     pub presence_requested: HashMap<String, Instant>,
@@ -418,6 +419,22 @@ impl Directory {
         } else {
             self.hide_offline_badge.remove(user_id)
         }
+    }
+
+    pub fn set_device_type(&mut self, user_id: &str, device_type: Option<String>) -> bool {
+        match device_type {
+            Some(dt) if !dt.is_empty() => {
+                self.device_types
+                    .insert(user_id.to_owned(), dt.clone())
+                    .as_deref()
+                    != Some(dt.as_str())
+            }
+            _ => self.device_types.remove(user_id).is_some(),
+        }
+    }
+
+    pub fn device_type(&self, user_id: &str) -> Option<&str> {
+        self.device_types.get(user_id).map(String::as_str)
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
