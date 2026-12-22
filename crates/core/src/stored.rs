@@ -1161,6 +1161,8 @@ pub fn quote_html(quote: &QuoteInfo) -> String {
     let sender = quote
         .sender_name
         .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("display name"))
         .map(|name| format!("<strong itemprop=\"mri\">{}</strong>", escape_html(name)))
         .unwrap_or_default();
     let time = quote_time(&quote.message_id)
