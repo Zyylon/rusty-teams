@@ -19,15 +19,16 @@ use crate::views::widgets::icon;
 use gpui_kit::assets::IconName;
 
 #[cfg(target_os = "linux")]
-const STACK_WIDTH: f32 = 360.;
+const BASE_STACK_WIDTH: f32 = 360.;
 #[cfg(target_os = "linux")]
-const CARD_AVATAR: f32 = 38.;
+const BASE_CARD_AVATAR: f32 = 38.;
 #[cfg(target_os = "linux")]
-const CARD_RADIUS: f32 = 12.;
+const CARD_RADIUS: f32 = 14.;
 
 /// Floating stacked in-app notifications shown while the main window is focused on Linux.
 /// Handles multiple concurrent conversations from multiple users with avatars, presence badges,
 /// message count pills, quick mark-read, dismiss, and clear-all controls.
+/// Automatically scales with the viewport width (compact on small windows, roomy on 1080p+).
 #[cfg(target_os = "linux")]
 pub fn render_in_app_toasts(
     center: &Entity<NotificationCenter>,
@@ -42,6 +43,18 @@ pub fn render_in_app_toasts(
     if toasts.is_empty() {
         return None;
     }
+    let viewport_w = f32::from(window.viewport_size().width);
+    let scale = (viewport_w / 1440.).clamp(0.95, 1.22);
+    let stack_width = (BASE_STACK_WIDTH * scale).round();
+    let card_avatar = (BASE_CARD_AVATAR * scale).round();
+    let edge_margin = (18. * scale).round();
+    let pad_x = (13. * scale).round();
+    let pad_y = (11. * scale).round();
+    let title_size = (13. * scale).clamp(13., 15.5);
+    let subtitle_size = (11. * scale).clamp(11., 12.5);
+    let preview_size = (12.5 * scale).clamp(12.5, 14.5);
+    let button_size = (11. * scale).clamp(11., 12.5);
+
     let preview_on = read.preview_enabled();
     let queued = read.queued_count();
     let total = toasts.len() + queued;
@@ -51,24 +64,25 @@ pub fn render_in_app_toasts(
         .id("in-app-toast-stack")
         .debug_selector(|| "shell/in-app-toasts".into())
         .absolute()
-        .right(px(16.))
-        .bottom(px(16.))
-        .w(px(STACK_WIDTH))
-        .gap(px(8.));
+        .right(px(edge_margin))
+        .bottom(px(edge_margin))
+        .w(px(stack_width))
+        .gap(px((8. * scale).round()));
 
     if total > 1 {
         let clear_center = center.clone();
         stack = stack.child(
             h_flex()
-                .px(px(10.))
-                .py(px(4.))
+                .px(px(12.))
+                .py(px(5.))
                 .rounded(px(999.))
-                .bg(theme::surface_raised().opacity(0.95))
+                .bg(theme::surface_raised().opacity(0.96))
                 .border_1()
-                .border_color(theme::border())
+                .border_color(theme::text_faint().opacity(0.28))
+                .shadow_md()
                 .items_center()
                 .justify_between()
-                .text_size(px(11.5))
+                .text_size(px(button_size))
                 .child(
                     div()
                         .text_color(theme::text_muted())
@@ -83,8 +97,8 @@ pub fn render_in_app_toasts(
                     div()
                         .id("in-app-toast-clear-all")
                         .cursor_pointer()
-                        .px(px(6.))
-                        .py(px(1.))
+                        .px(px(7.))
+                        .py(px(2.))
                         .rounded(px(6.))
                         .text_color(theme::accent_text())
                         .font_weight(FontWeight::SEMIBOLD)
@@ -111,13 +125,13 @@ pub fn render_in_app_toasts(
             directory,
             toast.sender_id.as_deref(),
             &toast.sender_name,
-            CARD_AVATAR,
+            card_avatar,
         );
         let avatar = match toast.sender_id.as_deref() {
             Some(uid) => with_presence(
                 avatar_raw,
                 directory.badge_presence_of(uid),
-                CARD_AVATAR,
+                card_avatar,
                 theme::surface_raised(),
             )
             .into_any_element(),
@@ -135,21 +149,21 @@ pub fn render_in_app_toasts(
             .relative()
             .overflow_hidden()
             .w_full()
-            .px(px(12.))
-            .py(px(10.))
-            .gap(px(10.))
+            .px(px(pad_x))
+            .py(px(pad_y))
+            .gap(px((11. * scale).round()))
             .items_start()
             .rounded(px(CARD_RADIUS))
             .bg(theme::surface_raised())
             .border_1()
             .border_color(if toast.urgent {
-                theme::red().opacity(0.6)
+                theme::red().opacity(0.65)
             } else if toast.mentions_me {
-                theme::accent().opacity(0.55)
+                theme::accent().opacity(0.6)
             } else {
-                theme::border()
+                theme::text_faint().opacity(0.28)
             })
-            .shadow_lg()
+            .shadow_xl()
             .cursor_pointer()
             .hover(|s| s.bg(theme::popup_hover()))
             .on_hover(move |hovered, _, cx| {
@@ -165,7 +179,7 @@ pub fn render_in_app_toasts(
                         .left_0()
                         .top_0()
                         .bottom_0()
-                        .w(px(3.))
+                        .w(px(3.5))
                         .bg(color),
                 )
             })
@@ -174,7 +188,7 @@ pub fn render_in_app_toasts(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(px(3.))
                     .child(
                         h_flex()
                             .min_w_0()
@@ -185,7 +199,7 @@ pub fn render_in_app_toasts(
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(px(title_size))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(text.title),
@@ -194,12 +208,12 @@ pub fn render_in_app_toasts(
                                 row.child(
                                     div()
                                         .flex_none()
-                                        .px(px(5.))
+                                        .px(px(6.))
                                         .py(px(1.))
                                         .rounded(px(999.))
                                         .bg(theme::accent())
                                         .text_color(theme::white())
-                                        .text_size(px(10.5))
+                                        .text_size(px(subtitle_size))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(toast.count.to_string()),
                                 )
@@ -208,7 +222,7 @@ pub fn render_in_app_toasts(
                                 div()
                                     .id(ElementId::Name(format!("in-app-toast-close-{id}").into()))
                                     .flex_none()
-                                    .size(px(20.))
+                                    .size(px(22.))
                                     .rounded(px(6.))
                                     .flex()
                                     .items_center()
@@ -219,33 +233,33 @@ pub fn render_in_app_toasts(
                                         cx.stop_propagation();
                                         dismiss_center.update(cx, |c, cx| c.dismiss(id, cx));
                                     })
-                                    .child(icon(IconName::Close, 12., theme::text_muted())),
+                                    .child(icon(IconName::Close, 13., theme::text_muted())),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(subtitle_size))
                             .text_color(theme::text_faint())
                             .truncate()
                             .child(text.subtitle),
                     )
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(preview_size))
                             .text_color(theme::text_soft())
-                            .line_clamp(2)
+                            .line_clamp(3)
                             .child(text.preview),
                     )
                     .when(can_mark_read, |col| {
                         col.child(
-                            h_flex().mt(px(4.)).gap(px(6.)).child(
+                            h_flex().mt(px(5.)).gap(px(6.)).child(
                                 div()
                                     .id(ElementId::Name(format!("in-app-toast-read-{id}").into()))
-                                    .px(px(7.))
-                                    .py(px(2.))
+                                    .px(px(9.))
+                                    .py(px(3.))
                                     .rounded(px(6.))
                                     .bg(theme::surface())
-                                    .text_size(px(11.))
+                                    .text_size(px(button_size))
                                     .text_color(theme::text_muted())
                                     .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
