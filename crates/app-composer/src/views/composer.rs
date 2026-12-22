@@ -1486,8 +1486,8 @@ impl Composer {
                 self.load_stored_draft(window, cx);
             }
         }
-        self.flush_pending_restore(window, cx);
         cx.emit(ComposerEvent::Submit(Box::new(outgoing)));
+        self.flush_pending_restore(window, cx);
         cx.notify();
     }
 
