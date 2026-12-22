@@ -201,6 +201,8 @@ fn trusted_teams_url(url: &str) -> Result<Url> {
 fn is_backend_host(host: &str) -> bool {
     host.len() > BACKEND_SUFFIX.len()
         && host.ends_with(BACKEND_SUFFIX)
+        && host != "api.flightproxy.skype.com"
+        && !host.ends_with(".flightproxy.skype.com")
         && !host.starts_with('.')
         && !host.contains("..")
         && host.bytes().all(|byte| {
@@ -2007,6 +2009,15 @@ mod tests {
         assert_eq!(
             routed_url("https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y").unwrap(),
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
+        );
+        assert_eq!(
+            routed_url_with_base(PERSONAL_CPCONV_URL, FLIGHTPROXY_CP).unwrap(),
+            PERSONAL_CPCONV_URL
+        );
+        assert_eq!(
+            routed_url_with_base("https://api.flightproxy.skype.com/api/v2/cp/cc-x/y", FLIGHTPROXY_CP)
+                .unwrap(),
+            "https://api.flightproxy.skype.com/api/v2/cp/cc-x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
         assert_eq!(
