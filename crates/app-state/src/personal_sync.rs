@@ -475,6 +475,7 @@ async fn sync_once(
     let chatsvc_chats = map_chatsvc_conversations(
         lanes,
         store,
+        events,
         &conversations,
         &my_user_id,
         &stored,
@@ -797,6 +798,7 @@ fn save_rosters(store: &Store, rosters: &Rosters) {
 async fn map_chatsvc_conversations(
     lanes: &Lanes,
     store: &Store,
+    events: &EventSender,
     conversations: &[Value],
     my_user_id: &str,
     stored: &StoredChats,
@@ -805,7 +807,7 @@ async fn map_chatsvc_conversations(
     rosters: &mut Rosters,
 ) -> Vec<store::ChatRecord> {
     let old_rosters = old_rosters(rosters, conversations, csa_ids_with_members);
-    let unknown_rosters = conversations
+    let unknown_rosters: Vec<String> = conversations
         .iter()
         .filter(|conversation| personal_chat_type(conversation, None).is_some())
         .filter_map(|conversation| {
@@ -824,13 +826,39 @@ async fn map_chatsvc_conversations(
             (!known).then(|| chat_id.to_owned())
         })
         .collect();
-    let mut threads: HashMap<String, chatsvc::Result<Value>> =
-        on_lanes(lanes, unknown_rosters, async |lane, chat_id: String| {
+    let total_rosters = unknown_rosters.len();
+    let show_roster_progress = total_rosters > 1;
+    let mut done_rosters = 0usize;
+    if show_roster_progress {
+        let _ = events.send(BackendEvent::SyncProgress(Some(SyncProgress {
+            phase: "Syncing chats".to_owned(),
+            done: 0,
+            total: total_rosters,
+        })));
+    }
+    let mut threads: HashMap<String, chatsvc::Result<Value>> = HashMap::new();
+    let mut stream = std::pin::pin!(on_lanes(
+        lanes,
+        unknown_rosters,
+        async |lane, chat_id: String| {
             let thread = fetch_thread(lane, &chat_id).await;
             (chat_id, thread)
-        })
-        .collect()
-        .await;
+        },
+    ));
+    while let Some((chat_id, thread)) = stream.next().await {
+        done_rosters += 1;
+        if show_roster_progress {
+            let _ = events.send(BackendEvent::SyncProgress(Some(SyncProgress {
+                phase: "Syncing chats".to_owned(),
+                done: done_rosters,
+                total: total_rosters,
+            })));
+        }
+        threads.insert(chat_id, thread);
+    }
+    if show_roster_progress {
+        let _ = events.send(BackendEvent::SyncProgress(None));
+    }
     let rosters_read = !threads.is_empty();
     let mut records = Vec::new();
     for conversation in conversations {

@@ -162,6 +162,13 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
     else {
         return Preview::Empty;
     };
+    let text = if (text.starts_with("<attachment ") && text.ends_with("</attachment>"))
+        || (text.starts_with("&lt;attachment ") && text.ends_with("&lt;/attachment&gt;"))
+    {
+        core::FILE_PREVIEW
+    } else {
+        text
+    };
     let sender_id = chat
         .last_message_sender_id
         .as_deref()
@@ -203,7 +210,26 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     let faces = face_members(chat, me);
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
-            Some(first) => face(first),
+            Some((user_id, name)) => {
+                let resolved_name = if name.trim().is_empty()
+                    || name.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                {
+                    let title = chat_title(chat);
+                    if title.trim().is_empty()
+                        || title.trim().eq_ignore_ascii_case(store::UNKNOWN_USER_NAME)
+                    {
+                        name
+                    } else {
+                        title
+                    }
+                } else {
+                    name
+                };
+                Face {
+                    user_id,
+                    name: resolved_name,
+                }
+            }
             None => match me.filter(|_| is_one_on_one(chat)) {
                 Some(me) => Face {
                     user_id: Some(me.user_id.clone()),
