@@ -1257,7 +1257,10 @@ impl Composer {
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.voice_recording.is_some() {
-            self.restore(&draft, window, cx);
+            if let Some(edit) = draft.edit.as_ref() {
+            self.drop_pending_edits_for(&edit.message_id);
+        }
+        self.restore(&draft, window, cx);
             return;
         }
         if self.editing.is_none() {
@@ -1265,6 +1268,9 @@ impl Composer {
             let image_ids = self.live_image_ids(cx);
             let loading = self.pending_anchors.clone();
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
+        }
+        if let Some(edit) = draft.edit.as_ref() {
+            self.drop_pending_edits_for(&edit.message_id);
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1479,6 +1485,9 @@ impl Composer {
         self.reset_importance();
         self.close_announcement(window, cx);
         if was_editing {
+            if let Some(edit) = outgoing.edit.as_ref() {
+                self.drop_pending_edits_for(&edit.message_id);
+            }
             self.restore_draft_before_edit(window, cx);
         } else {
             self.draft_before_edit = None;
@@ -1569,6 +1578,21 @@ impl Composer {
         cx.notify();
     }
 
+    fn drop_pending_edits_for(&mut self, message_id: &str) {
+        let key = self.conversation_id.clone();
+        if let Some(queue) = self.pending_restores.get_mut(&key) {
+            queue.retain(|pending| {
+                pending
+                    .edit
+                    .as_ref()
+                    .is_none_or(|edit| edit.message_id != message_id)
+            });
+            if queue.is_empty() {
+                self.pending_restores.remove(&key);
+            }
+        }
+    }
+
     pub(super) fn flush_pending_restore(
         &mut self,
         window: &mut Window,
@@ -1578,7 +1602,7 @@ impl Composer {
             return;
         }
         // Do not overwrite newer text, attachments, replies, or post fields typed while recording.
-        if !self.draft.text().trim().is_empty()
+        if !self.is_draft_blank(cx)
             || self.has_attachments(cx)
             || self.reply.is_some()
             || self.post_subject_text(cx).is_some()
