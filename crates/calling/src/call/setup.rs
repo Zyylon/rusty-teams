@@ -338,7 +338,7 @@ pub(super) async fn prepare(
     let (grant, selection) = control
         .until_hangup(async {
             tokio::join!(
-                inner.relay.grant(&inner.session),
+                inner.relay.grant_for(&inner.session, inner.config.personal),
                 inner.relay.resolve_host(&options.relay_host),
             )
         })

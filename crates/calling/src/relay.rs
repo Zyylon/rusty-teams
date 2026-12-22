@@ -173,13 +173,21 @@ pub struct RelayCache {
 
 impl RelayCache {
     pub async fn grant(&self, session: &Session) -> Result<RelayGrant> {
+        self.grant_for(session, false).await
+    }
+
+    pub async fn grant_for(&self, session: &Session, personal: bool) -> Result<RelayGrant> {
         let mut cached = self.cached.lock().await;
         if let Some((grant, fetched)) = cached.as_ref()
             && still_fresh(grant.expires_in_seconds, fetched.elapsed())
         {
             return Ok(grant.clone());
         }
-        let grant = fetch_relay_grant(session).await?;
+        let grant = if personal {
+            fetch_personal_relay_grant(session).await?
+        } else {
+            fetch_relay_grant(session).await?
+        };
         *cached = Some((grant.clone(), Instant::now()));
         Ok(grant)
     }
