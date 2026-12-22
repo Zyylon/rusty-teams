@@ -83,8 +83,7 @@ pub fn personal_calling_realtime_config(ringable: bool, instance: InstanceNames)
         ringable,
         host: Some("go.trouter.skype.com".to_owned()),
         default_host: "go.trouter.skype.com".to_owned(),
-        discover_host: false,
-        ..RealtimeConfig::default()
+        ..RealtimeConfig::personal()
     }
 }
 
