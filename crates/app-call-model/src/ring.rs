@@ -14,11 +14,7 @@ pub struct RingEntry {
 
 impl RingEntry {
     pub fn caller_user_id(&self) -> Option<String> {
-        self.ring
-            .caller
-            .mri
-            .strip_prefix(ORGID_PREFIX)
-            .map(str::to_owned)
+        crate::model::user_id_from_mri(&self.ring.caller.mri)
     }
 
     pub fn caller_name(&self) -> &str {
