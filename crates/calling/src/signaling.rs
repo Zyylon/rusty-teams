@@ -275,6 +275,8 @@ pub struct Signaling {
     endpoint_state_sequence: std::sync::atomic::AtomicU32,
     state_sequence: std::sync::atomic::AtomicU32,
     epconv_url: String,
+    flightproxy_base: &'static str,
+    personal: bool,
 }
 
 pub struct Invitation<'a> {
@@ -344,6 +346,30 @@ impl Signaling {
             endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
             state_sequence: std::sync::atomic::AtomicU32::new(0),
             epconv_url: trusted_epconv_url(epconv_url.into()),
+            flightproxy_base: FLIGHTPROXY_EP,
+            personal: false,
+        }
+    }
+
+    /// Personal Teams Free (`teams.live.com`) signaling over `cpconv` / `/api/v2/cp/`
+    /// with `X-Skypetoken` injected inside the personal tab (`PersonalCookieTransport`).
+    pub fn with_personal(
+        session: Session,
+        poll_session: Session,
+        routing: TenantRouting,
+        timeline: Timeline,
+    ) -> Self {
+        Signaling {
+            session,
+            poll_session,
+            chain_id: uuid::Uuid::new_v4().to_string(),
+            routing,
+            timeline,
+            endpoint_state_sequence: std::sync::atomic::AtomicU32::new(2),
+            state_sequence: std::sync::atomic::AtomicU32::new(0),
+            epconv_url: PERSONAL_CPCONV_URL.to_owned(),
+            flightproxy_base: FLIGHTPROXY_CP,
+            personal: true,
         }
     }
 
@@ -397,7 +423,15 @@ impl Signaling {
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
-        request.url = routed_url(&request.url)?;
+        request.url = routed_url_with_base(&request.url, self.flightproxy_base)?;
+        if self.personal {
+            use chatsvc::messages::MessageTransport;
+            let response = chatsvc::personal::PersonalCookieTransport::new(session)
+                .send(request)
+                .await
+                .map_err(|error| Error::Signaling(format!("personal signaling: {error}")))?;
+            return Ok(response);
+        }
         let requests = [request];
         Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,

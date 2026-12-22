@@ -433,7 +433,7 @@ impl Directory {
         };
         let show_last_seen = matches!(
             presence.kind(),
-            PresenceKind::Away | PresenceKind::Offline | PresenceKind::OutOfOffice
+            PresenceKind::Busy | PresenceKind::Away | PresenceKind::Offline | PresenceKind::OutOfOffice
         ) && !matches!(
             (presence, self.activity.get(user_id)),
             (
@@ -1268,9 +1268,10 @@ mod tests {
             "Presenting"
         );
         directory.set_activity("ada", None);
-        assert_eq!(
-            directory.status_label("ada", Presence::Live(PresenceKind::Busy)),
-            "Busy"
+        assert!(
+            directory
+                .status_label("ada", Presence::Live(PresenceKind::Busy))
+                .starts_with("Busy · Last seen ")
         );
         assert!(
             directory

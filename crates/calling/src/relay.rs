@@ -85,7 +85,33 @@ pub async fn fetch_relay_grant(session: &Session) -> Result<RelayGrant> {
         ("Accept".into(), "application/json, text/javascript".into()),
     ];
     let response = session.send(request, &ic3_scope()).await?;
-    let answer: TokensAnswer = serde_json::from_value(response.body)
+    parse_relay_grant(response.body)
+}
+
+/// Fetches consumer TRAP relay credentials from `edge.skype.com/trap/tokens` using
+/// `X-Skypetoken` inside the personal tab (`PersonalCookieTransport`, ADR 0031).
+pub async fn fetch_personal_relay_grant(session: &Session) -> Result<RelayGrant> {
+    use chatsvc::messages::MessageTransport;
+    let mut request = Request::get(PERSONAL_TOKENS_URL);
+    request.headers = vec![
+        ("api-version".into(), "2".into()),
+        ("Accept".into(), "application/json, text/javascript".into()),
+    ];
+    let response = chatsvc::personal::PersonalCookieTransport::new(session)
+        .send(request)
+        .await
+        .map_err(|error| Error::Signaling(format!("personal trap/tokens: {error}")))?;
+    if !response.is_success() {
+        return Err(Error::Signaling(format!(
+            "personal trap/tokens answered HTTP {}",
+            response.status
+        )));
+    }
+    parse_relay_grant(response.body)
+}
+
+fn parse_relay_grant(body: serde_json::Value) -> Result<RelayGrant> {
+    let answer: TokensAnswer = serde_json::from_value(body)
         .map_err(|error| Error::Signaling(format!("trap/tokens answer: {error}")))?;
     let credentials = answer
         .tokens
