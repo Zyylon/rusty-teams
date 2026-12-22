@@ -134,7 +134,7 @@ fn localized_preview(text: &str) -> String {
         core::IMAGE_PREVIEW => "sidebar.preview.image",
         core::GIF_PREVIEW => "sidebar.preview.gif",
         core::VIDEO_PREVIEW => "sidebar.preview.video",
-        core::FILE_PREVIEW => "sidebar.preview.file",
+        teams_core::FILE_PREVIEW => "sidebar.preview.file",
         core::CARD_PREVIEW => "sidebar.preview.card",
         core::FORWARD_PREVIEW => "sidebar.preview.forward",
         core::AUDIO_PREVIEW => "sidebar.preview.audio",
@@ -165,7 +165,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
     let text = if (text.starts_with("<attachment ") && text.ends_with("</attachment>"))
         || (text.starts_with("&lt;attachment ") && text.ends_with("&lt;/attachment&gt;"))
     {
-        core::FILE_PREVIEW
+        teams_core::FILE_PREVIEW
     } else {
         text
     };
