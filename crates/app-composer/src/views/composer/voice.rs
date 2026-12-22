@@ -30,12 +30,21 @@ impl Drop for VoiceRecording {
     }
 }
 
-fn temp_voice_path() -> PathBuf {
+fn temp_voice_path() -> std::io::Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("rusty-voice-{}-{stamp}.m4a", std::process::id()))
+    let dir = std::env::temp_dir().join(format!("rusty-voice-{}", std::process::id()));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    Ok(dir.join(format!("note-{stamp}.m4a")))
 }
 
 fn format_elapsed(elapsed: Duration) -> String {
@@ -44,13 +53,20 @@ fn format_elapsed(elapsed: Duration) -> String {
 }
 
 fn start_recorder(path: &PathBuf) -> std::io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    let input = ["-f", "pulse", "-i", "default"];
+    #[cfg(target_os = "macos")]
+    let input = ["-f", "avfoundation", "-i", ":default"];
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "voice recording is not supported on this platform yet",
+    ));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Command::new("ffmpeg")
+        .arg("-y")
+        .args(input)
         .args([
-            "-y",
-            "-f",
-            "pulse",
-            "-i",
-            "default",
             "-ac",
             "1",
             "-ar",
@@ -79,9 +95,11 @@ fn voice_card_id() -> String {
 
 impl Composer {
     pub(super) fn render_voice_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let state = self.app.read(cx);
         let can_record = self.editing.is_none()
             && self.conversation_id.is_some()
-            && self.app.read(cx).personal_session.is_some();
+            && !state.mode.read_only
+            && state.personal_session.is_some();
         if !can_record {
             return None;
         }
@@ -164,7 +182,12 @@ impl Composer {
             drop(recording);
             self.voice_sending = true;
             let app = self.app.clone();
-            let session = app.read(cx).personal_session.clone();
+            let session = {
+                let state = app.read(cx);
+                (!state.mode.read_only)
+                    .then(|| state.personal_session.clone())
+                    .flatten()
+            };
             let display_name = app
                 .read(cx)
                 .store
@@ -195,8 +218,8 @@ impl Composer {
                     let bytes = tokio::fs::read(&path)
                         .await
                         .map_err(|error| format!("Could not read voice recording: {error}"))?;
-                    let _ = tokio::fs::remove_file(&path).await;
                     if bytes.is_empty() {
+                        let _ = tokio::fs::remove_file(&path).await;
                         return Err("Voice recording is empty".to_owned());
                     }
                     let uploaded = chatsvc::personal::upload_audio(
@@ -206,7 +229,12 @@ impl Composer {
                         VOICE_FILENAME,
                     )
                     .await
-                    .map_err(|error| format!("Voice upload failed: {error}"))?;
+                    .map_err(|error| {
+                        format!(
+                            "Voice upload failed (recording kept at {}): {error}",
+                            path.display()
+                        )
+                    })?;
                     let card_id = voice_card_id();
                     let html = chatsvc::personal::voice_note_html(&card_id);
                     let properties = chatsvc::personal::voice_note_properties(
@@ -223,7 +251,13 @@ impl Composer {
                         &properties,
                     )
                     .await
-                    .map_err(|error| format!("Voice send failed: {error}"))?;
+                    .map_err(|error| {
+                        format!(
+                            "Voice send failed (recording kept at {}): {error}",
+                            path.display()
+                        )
+                    })?;
+                    let _ = tokio::fs::remove_file(&path).await;
                     Ok::<(), String>(())
                 })
                 .await;
@@ -248,10 +282,26 @@ impl Composer {
             .detach();
             return;
         }
+        let state = self.app.read(cx);
+        if state.mode.read_only || state.personal_session.is_none() {
+            return;
+        }
         let Some(conversation_id) = self.conversation_id.clone() else {
             return;
         };
-        let path = temp_voice_path();
+        let path = match temp_voice_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.app.update(cx, |state, cx| {
+                    state.raise_notice(
+                        format!("Could not prepare private temp directory for recording: {error}"),
+                        None,
+                        cx,
+                    );
+                });
+                return;
+            }
+        };
         match start_recorder(&path) {
             Ok(child) => {
                 self.voice_recording = Some(VoiceRecording {
@@ -261,23 +311,40 @@ impl Composer {
                     conversation_id,
                 });
                 cx.notify();
-                // Tick the visible elapsed timer every 500 ms while recording.
+                // Tick the visible elapsed timer every 500 ms while recording, and stop if
+                // ffmpeg exits early (e.g. missing or busy microphone).
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(500))
                             .await;
-                        let still_recording = this
+                        let status = this
                             .update(cx, |composer, cx| {
-                                if composer.voice_recording.is_some() {
+                                let Some(recording) = composer.voice_recording.as_mut() else {
+                                    return None;
+                                };
+                                let exited = recording
+                                    .child
+                                    .as_mut()
+                                    .and_then(|child| child.try_wait().ok().flatten());
+                                if let Some(exit) = exited {
+                                    composer.voice_recording = None;
+                                    composer.app.update(cx, |state, cx| {
+                                        state.raise_notice(
+                                            format!("Voice recorder stopped early ({exit})"),
+                                            None,
+                                            cx,
+                                        );
+                                    });
                                     cx.notify();
-                                    true
-                                } else {
-                                    false
+                                    return Some(false);
                                 }
+                                cx.notify();
+                                Some(true)
                             })
-                            .unwrap_or(false);
-                        if !still_recording {
+                            .ok()
+                            .flatten();
+                        if status != Some(true) {
                             break;
                         }
                     }

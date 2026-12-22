@@ -1195,6 +1195,7 @@ impl Composer {
             self.close_rewrite();
             self.close_attach_menu(window, cx);
             self.cancel_uploads();
+            self.voice_recording = None;
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1494,6 +1495,7 @@ impl Composer {
     pub fn restore(&mut self, outgoing: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         let image_ids = if outgoing.edit.is_none() {
             self.cancel_uploads();
+            self.voice_recording = None;
             self.tray.restore(&outgoing.images, &outgoing.files)
         } else {
             Vec::new()
