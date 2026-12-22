@@ -89,6 +89,12 @@ impl AppState {
     }
 
     pub fn save_chat_setting(&mut self, change: ChatSettingChange, cx: &mut Context<Self>) {
+        if self.engine.is_none() && self.personal_session.is_some() && !self.mode.read_only {
+            let mut updated = self.chat_settings.clone();
+            updated.apply(change);
+            self.apply_chat_settings(updated, cx);
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
