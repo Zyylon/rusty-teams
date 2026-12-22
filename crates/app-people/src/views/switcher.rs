@@ -398,11 +398,11 @@ impl Switcher {
             .detach();
             return;
         }
-        // Personal path: resolve emails via middle-tier searchUsers (no Graph engine).
+        // Personal path: search by email or free-text keyword via middle-tier searchUsers.
         let Some(session) = state.personal_session.clone() else {
             return;
         };
-        if !query.contains('@') {
+        if query.chars().count() < 2 {
             return;
         }
         let generation = self.generation;
@@ -475,6 +475,16 @@ impl Switcher {
                 }
             })
             .collect();
+        let missing_avatars: Vec<String> = self
+            .people
+            .iter()
+            .map(|person| person.user_id.clone())
+            .collect();
+        if !missing_avatars.is_empty() {
+            self.app.update(cx, |state, cx| {
+                state.request_avatars(missing_avatars, cx);
+            });
+        }
         self.highlighted = self.highlighted.min(self.result_count().saturating_sub(1));
         cx.notify();
     }
