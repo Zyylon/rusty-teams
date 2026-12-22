@@ -69,13 +69,13 @@ const THREAD_PROPERTIES: [&str; 5] = [
     "threadType",
 ];
 /// How often chats are read again although their newest message is the same. Catches an edit or a
-/// reaction in the chats where the store cannot tell.
-const REREAD_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// reaction in the chats where the store cannot tell without flooding the page every few minutes.
+const REREAD_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
 
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
-const LANES: usize = 4;
+const LANES: usize = 8;
 
 type Lanes = [PersonalCookieTransport; LANES];
 
@@ -175,6 +175,7 @@ struct SyncCache {
     read_failures: HashMap<String, ReadFailure>,
     rosters: Rosters,
     full_conversations_synced: bool,
+    previews_backfilled: bool,
     last_folders_sync: Option<Instant>,
 }
 
@@ -574,7 +575,12 @@ async fn sync_once(
     // Names and previews come from stored messages. Run preview backfill on every pass where
     // messages were fetched or when a chat still has a blank preview / deleted latest message.
     let titles_changed = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
-    let previews_changed = backfill_missing_previews(store);
+    let previews_changed = if fetched > 0 || !cache.previews_backfilled {
+        cache.previews_backfilled = true;
+        backfill_missing_previews(store)
+    } else {
+        false
+    };
     if titles_changed || previews_changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
