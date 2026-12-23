@@ -255,6 +255,7 @@ pub struct Composer {
     pending_style: Option<TypingStyle>,
     history: Vec<HistoryStep>,
     history_index: usize,
+    stashed_history: Option<(Vec<HistoryStep>, usize)>,
     /// The history step of a rich paste whose pictures are still loading.
     paste_step: Option<usize>,
     pasted_markdown: Option<String>,
@@ -415,6 +416,7 @@ impl Composer {
                 kind: StepKind::Other,
             }],
             history_index: 0,
+            stashed_history: None,
             paste_step: None,
             pasted_markdown: None,
             paste_hint: None,
@@ -1202,6 +1204,7 @@ impl Composer {
             self.draft_save = None;
             self.saved_images = None;
             self.draft_before_edit = None;
+            self.stashed_history = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.close_rewrite();
@@ -1523,6 +1526,7 @@ impl Composer {
             self.restore_draft_before_edit(window, cx);
         } else {
             self.draft_before_edit = None;
+            self.stashed_history = None;
             if self.preserve_stored_draft.is_some() {
                 self.load_stored_draft(window, cx);
             }
@@ -1677,6 +1681,7 @@ impl Composer {
         }
         if pending.edit.is_some() {
             self.draft_before_edit = None;
+            self.stashed_history = None;
         }
         self.restore(&pending, window, cx);
         if pending.edit.as_ref().is_some_and(|edit| edit.post) {
