@@ -2009,10 +2009,7 @@ impl AppState {
                         {
                             old_call.pictures.clear(cx);
                             if let Some(thread) = old_call.chat_thread() {
-                                cx.emit(AppEvent::CaptionsEnded {
-                                    thread: thread.to_owned(),
-                                    call_id: old_call.id,
-                                });
+                                crate::agent_api::clear_captions(thread, old_call.id, cx);
                             }
                             state.save_call_side_panel_width();
                             state.transcript_panel = None;
