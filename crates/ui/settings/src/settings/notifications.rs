@@ -22,8 +22,8 @@ use crate::presence_follow::{
 };
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_group, control_row, listed_row, select, stacked_field, text_button,
-    toggle_row,
+    Choice, caption, control_group, control_row, listed_row, row_key, select, stacked_field,
+    text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -520,18 +520,19 @@ fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Stateful<Div>> {
     app.read(cx)
         .followed_presence
         .iter()
-        .enumerate()
-        .map(|(index, person)| {
+        .map(|person| {
             let (app, user_id, name) = (app.clone(), person.user_id.clone(), person.name.clone());
-            let button = text_button(("settings-unfollow-presence", index), turn_off()).on_press(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| {
-                        state.set_presence_followed(&user_id, &name, false, cx)
-                    })
-                },
-            );
+            let button = text_button(
+                row_key("settings-unfollow-presence", &person.user_id),
+                turn_off(),
+            )
+            .on_press(move |_, _, cx| {
+                app.update(cx, |state, cx| {
+                    state.set_presence_followed(&user_id, &name, false, cx)
+                })
+            });
             let row = control_row(person.name.clone(), "", button);
-            listed_row(("settings-followed-person", index), row)
+            listed_row(row_key("settings-followed-person", &person.user_id), row)
         })
         .collect()
 }

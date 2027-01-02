@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
@@ -157,6 +158,7 @@ impl GoogleClientForm {
 
 impl Render for GoogleClientForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let save = cx.entity().clone();
         let reset = cx.entity().clone();
         v_flex()

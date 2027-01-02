@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use store::CalendarAccounts;
 
 use super::button_speech_tests::mute_controls;
+use super::calls_page_key_tests::{focused_name, press_key, tab_to_name};
 use super::chat_list_speech_tests::{change, node, nodes, press, spoken_texts, tree};
 use super::message_speech_tests::opened;
 use crate::app_state::{AppState, Selection};
@@ -243,5 +244,85 @@ fn a_copy_button_says_copied_and_keeps_its_name(cx: &mut TestAppContext) {
         visual.run_until_parked();
         collect(&mut visual, None);
         assert!(ids_of(&mut visual, "Copied").is_empty(), "{button}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_tab_key_goes_round_in_the_settings_and_space_turns_a_switch(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    const SWITCH: &str = "Weekly pause";
+    let (mut visual, app) = demo(cx);
+    visual.simulate_resize(size(px(1280.), px(500.)));
+    show(&mut visual, &app, SettingsSection::Notifications);
+    tab_to_name(&mut visual, "Calls");
+    press_key(&mut visual, "enter");
+    assert!(!nodes(&mut visual, "Heading", "Calls").is_empty());
+    tab_to_name(&mut visual, "Notifications and activity");
+    press_key(&mut visual, "enter");
+
+    tab_to_name(&mut visual, SWITCH);
+    assert_eq!(node(&mut visual, "Switch", SWITCH)["toggled"], "False");
+    press_key(&mut visual, "space");
+    assert_eq!(node(&mut visual, "Switch", SWITCH)["toggled"], "True");
+    assert_eq!(focused_name(&mut visual), SWITCH);
+    let stop = visual.update(|window, _| window.focused_bounds()).unwrap();
+    assert!(stop.top() > px(0.) && stop.bottom() < px(500.), "{stop:?}");
+
+    let mut names = Vec::new();
+    while !names.contains(&SWITCH.to_owned()) && names.len() < 200 {
+        press_key(&mut visual, "tab");
+        names.push(focused_name(&mut visual));
+    }
+    assert!(names.contains(&"Close".to_owned()), "{names:?}");
+    assert!(!names.contains(&"New chat".to_owned()), "{names:?}");
+    assert_eq!(names.last().map(String::as_str), Some(SWITCH), "{names:?}");
+}
+
+/// Everything in the settings that can be pressed now, and the place of the keyboard.
+fn controls_and_focus(visual: &mut VisualTestContext) -> (Vec<String>, String) {
+    const PRESSED: [&str; 5] = ["Button", "Switch", "RadioButton", "CheckBox", "Tab"];
+    visual.run_until_parked();
+    let tree = visual.update(|window, _| window.debug_a11y_tree_json());
+    let tree: Value = serde_json::from_str(&tree.unwrap()).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    let words = |id: &str| format!("{} {}", nodes[id]["element_id"], nodes[id]["aria"]["label"]);
+    let is_dialog = |id: &&String| {
+        nodes[id.as_str()]["aria"]["label"] == "Settings"
+            && nodes[id.as_str()]["aria"]["role"] == "Dialog"
+    };
+    let mut inside = vec![nodes.keys().find(is_dialog).unwrap().as_str()];
+    let mut controls = Vec::new();
+    while let Some(id) = inside.pop() {
+        let aria = &nodes[id]["aria"];
+        if PRESSED.iter().any(|role| aria["role"] == *role) && aria["disabled"] != true {
+            controls.push(words(id));
+        }
+        let children = nodes[id]["children"].as_array();
+        inside.extend(children.into_iter().flatten().filter_map(Value::as_str));
+    }
+    (controls, words(tree["gpui_focus"].as_str().unwrap()))
+}
+
+/// Each view in the settings has to ask for its stops, and one that forgets it looks the same.
+#[gpui_kit::test]
+fn the_tab_key_reaches_every_control_of_every_page(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = demo(cx);
+    for (page, name) in PAGES {
+        show(&mut visual, &app, page);
+        let mut reached = Vec::new();
+        loop {
+            visual.simulate_keystrokes("tab");
+            let (_, stop) = controls_and_focus(&mut visual);
+            if reached.first() == Some(&stop) {
+                break;
+            }
+            assert!(reached.len() < 200, "{name}: no end, {stop}");
+            reached.push(stop);
+        }
+        let (mut controls, _) = controls_and_focus(&mut visual);
+        // The component's text field keeps the Tab key for the fields.
+        controls.retain(|control| !reached.contains(control) && !control.contains("toggle-mask"));
+        assert_eq!(controls, Vec::<String>::new(), "{name}");
     }
 }

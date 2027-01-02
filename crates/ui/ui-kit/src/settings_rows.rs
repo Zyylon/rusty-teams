@@ -208,6 +208,12 @@ pub fn control_row(
         .child(control)
 }
 
+/// By what the row is for and not by its place: after a removal the next row is another control, so
+/// that one more Enter doesn't press it.
+pub fn row_key(kind: &str, key: &str) -> ElementId {
+    SharedString::from(format!("{kind}/{key}")).into()
+}
+
 /// Tells the rows of a list apart, whose titles can be the same.
 pub fn listed_row(id: impl Into<ElementId>, row: impl IntoElement) -> Stateful<Div> {
     div().id(id).w_full().child(row)

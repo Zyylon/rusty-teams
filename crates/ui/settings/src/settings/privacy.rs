@@ -1,5 +1,6 @@
 //! Teams' Settings > Privacy.
 
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -32,6 +33,7 @@ impl PrivacyView {
 
 impl Render for PrivacyView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let state = self.app.read(cx);
         let read_receipts = state.account_chat_settings().read_receipts;
         let toggle =

@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
@@ -38,6 +39,7 @@ impl CalDavForm {
 
 impl Render for CalDavForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         if self.show_form {
             let connect = self.calendar.clone();
             let url_input = self.url.clone();
@@ -149,9 +151,10 @@ impl Render for CalDavForm {
                     "settings-caldav-show",
                     tr("settings.calendar.caldav_connect"),
                 )
-                .on_press(move |_, _, cx| {
+                .on_press(move |_, window, cx| {
                     show.update(cx, |form, cx| {
                         form.show_form = true;
+                        form.url.update(cx, |url, cx| url.focus(window, cx));
                         cx.notify();
                     });
                 }),
@@ -187,6 +190,7 @@ impl IcsForm {
 
 impl Render for IcsForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         if self.show_form {
             let ics_connect = self.calendar.clone();
             let url_input = self.url.clone();
@@ -245,9 +249,10 @@ impl Render for IcsForm {
                 tr("settings.calendar.ics_title"),
                 tr("settings.calendar.ics_hint"),
                 text_button("settings-ics-show", tr("settings.calendar.ics_connect")).on_press(
-                    move |_, _, cx| {
+                    move |_, window, cx| {
                         show.update(cx, |form, cx| {
                             form.show_form = true;
+                            form.url.update(cx, |url, cx| url.focus(window, cx));
                             cx.notify();
                         });
                     },

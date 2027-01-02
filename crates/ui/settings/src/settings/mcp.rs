@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::{PLAIN_FIELD, StopArea, keep_key_stops, with_stops_in_view};
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, joined, open_words, read_news, read_text,
 };
@@ -27,7 +28,9 @@ use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::app_hooks;
-use crate::views::settings_rows::{ROW_INSET, caption, control_row, locked_toggle_row, toggle_row};
+use crate::views::settings_rows::{
+    ROW_INSET, caption, control_row, locked_toggle_row, row_key, toggle_row,
+};
 use crate::views::switcher::{Candidate, candidate_avatar, candidates_from};
 use crate::views::widgets::icon;
 
@@ -227,6 +230,7 @@ impl Refusal {
 pub struct McpView {
     app: Entity<AppState>,
     picker: Option<Scope>,
+    picker_scroll: ScrollHandle,
     port_input: Entity<InputState>,
     port_refusal: Refusal,
     folder_refusal: Refusal,
@@ -273,6 +277,7 @@ impl McpView {
         let mut view = McpView {
             app,
             picker: None,
+            picker_scroll: ScrollHandle::new(),
             port_input,
             port_refusal: Refusal::default(),
             folder_refusal: Refusal::default(),
@@ -524,7 +529,7 @@ fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
 }
 
 fn inert_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    plain_button(id, label).aria_disabled(true)
+    plain_button(id, label).on_press_nothing()
 }
 
 fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
@@ -568,6 +573,7 @@ pub(super) fn save_warning(app: &Entity<AppState>, cx: &App) -> Option<Div> {
             read_news("mcp-policy-not-saved", tr("settings.mcp.policy_not_saved")),
             0.,
         )
+        .relative()
         .flex_none()
         .text_color(theme::red_soft())
         .child(
@@ -577,6 +583,7 @@ pub(super) fn save_warning(app: &Entity<AppState>, cx: &App) -> Option<Div> {
                 }
             }),
         )
+        .child(StopArea::default().ring())
     })
 }
 
@@ -609,6 +616,7 @@ fn chat_kind_label(state: &AppState, conversation_id: &str) -> Option<String> {
 
 impl Render for McpView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         v_flex()
             .w_full()
             .child(caption(self.server_caption(cx)))
@@ -1111,6 +1119,7 @@ impl McpView {
             .bg(theme::surface_raised())
             .child(
                 h_flex()
+                    .key_context(PLAIN_FIELD)
                     .h(px(30.))
                     .px(px(6.))
                     .gap(px(6.))
@@ -1130,7 +1139,12 @@ impl McpView {
                     .w_full()
                     .max_h(px(PICKER_ROW_HEIGHT * PICKER_MAX_ROWS as f32))
                     .overflow_y_scrollbar()
-                    .children(rows),
+                    .track_scroll(&self.picker_scroll)
+                    .child(with_stops_in_view(
+                        "mcp-picker-stops",
+                        &self.picker_scroll,
+                        v_flex().w_full().children(rows),
+                    )),
             )
     }
 
@@ -1208,21 +1222,24 @@ impl McpView {
                                 0.,
                             ))
                         })
-                        .children(policy.attachment_folders.iter().enumerate().map(
-                            |(index, path)| {
-                                let folder = path.clone();
-                                control_row(
-                                    path.clone(),
-                                    "",
-                                    small_button(("mcp-remove-folder", index), tr("common.remove"))
-                                        .on_press(cx.listener(move |this, _, _, cx| {
-                                            agent_api::update_policy(&this.store(cx), cx, |p| {
-                                                p.attachment_folders.remove(&folder);
-                                            });
-                                        })),
+                        .children(policy.attachment_folders.iter().map(|path| {
+                            let folder = path.clone();
+                            control_row(
+                                path.clone(),
+                                "",
+                                small_button(
+                                    row_key("mcp-remove-folder", path),
+                                    tr("common.remove"),
                                 )
-                            },
-                        ))
+                                .on_press(cx.listener(
+                                    move |this, _, _, cx| {
+                                        agent_api::update_policy(&this.store(cx), cx, |p| {
+                                            p.attachment_folders.remove(&folder);
+                                        });
+                                    },
+                                )),
+                            )
+                        }))
                 },
             )
             .when(!recent.is_empty(), |column| {

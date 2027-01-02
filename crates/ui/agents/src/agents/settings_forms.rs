@@ -246,7 +246,9 @@ fn back_row(title: String, cx: &mut Context<AgentsSettings>) -> Stateful<Div> {
                     tr("conversation.details.back"),
                     tr("settings.nav.agents"),
                 ]))
-                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                .on_press(move |_, _, cx| {
+                    // Not the row as well.
+                    cx.stop_propagation();
                     this.update(cx, |this, cx| this.go_back(cx))
                 })
                 .child(icon(IconName::ArrowLeft, 18., theme::text())),

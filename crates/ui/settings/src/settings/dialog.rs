@@ -1,7 +1,11 @@
+use app_ui_kit::key_stops::{
+    PLAIN_FIELD, StopArea, StopScroll, keep_key_stops, with_stops_in_view,
+};
 use app_ui_kit::settings_controls::PAGE_PADDING;
 use app_ui_kit::settings_search;
 use app_ui_kit::spoken::{SpokenControl as _, announcement, read_heading};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -96,12 +100,21 @@ pub struct SettingsDialog {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     sign_in_browser: Option<Entity<SignInBrowserForm>>,
     body_scroll: ScrollHandle,
+    nav_scroll: StopScroll,
     focus_handle: FocusHandle,
+    page_start: FocusHandle,
     search: Entity<InputState>,
     _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<SettingsDialogEvent> for SettingsDialog {}
+
+/// For a keyboard whose control went: the Tab key goes on with the page that had it.
+impl Focusable for SettingsDialog {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.page_start.clone()
+    }
+}
 
 impl SettingsDialog {
     pub fn new(
@@ -146,7 +159,9 @@ impl SettingsDialog {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             sign_in_browser: None,
             body_scroll: ScrollHandle::new(),
+            nav_scroll: StopScroll::default(),
             focus_handle,
+            page_start: cx.focus_handle().tab_index(0).tab_stop(false),
             search,
             _subscriptions: subscriptions,
         };
@@ -302,6 +317,7 @@ impl SettingsDialog {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .key_context(PLAIN_FIELD)
                     .child(Input::new(&self.search).appearance(false).bordered(false)),
             )
             .into_any_element()
@@ -379,6 +395,7 @@ impl SettingsDialog {
     fn header(&self, metrics: DialogMetrics, cx: &mut Context<Self>) -> Div {
         h_flex()
             .debug_selector(|| "settings/main/header".into())
+            .relative()
             .w_full()
             .flex_none()
             .items_center()
@@ -413,6 +430,7 @@ impl SettingsDialog {
                     .on_press(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close)))
                     .child(icon(IconName::X, 18., theme::text_muted())),
             )
+            .child(StopArea::default().ring())
     }
 }
 
@@ -424,6 +442,7 @@ impl Drop for SettingsDialog {
 
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let viewport = window.viewport_size();
         let metrics = metrics(f32::from(viewport.width), f32::from(viewport.height));
         let dialog = cx.entity();
@@ -435,6 +454,7 @@ impl Render for SettingsDialog {
             NavLayout {
                 width: metrics.nav_width,
                 padding_y: metrics.padding,
+                scroll: &self.nav_scroll,
             },
             NavSearch {
                 input: self.search_input(),
@@ -458,7 +478,19 @@ impl Render for SettingsDialog {
             .w_full()
             .max_w(px(CONTENT_MAX_WIDTH))
             .when(help_preview, |content| content.h_full().min_h_0())
-            .child(self.content(cx));
+            .relative()
+            .child(
+                div()
+                    .id("settings-page-start")
+                    .group_named(label(self.section))
+                    .track_focus(&self.page_start)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_0(),
+            )
+            .child(self.content(cx))
+            .child(StopArea::default().ring());
         let scroll_area = if help_preview {
             div()
                 .id(SharedString::from(format!(
@@ -486,7 +518,11 @@ impl Render for SettingsDialog {
                 .track_scroll(&self.body_scroll)
                 .px(px(body_inset.max(0.)))
                 .pb(px(metrics.padding))
-                .child(content)
+                .child(with_stops_in_view(
+                    "settings-stops",
+                    &self.body_scroll,
+                    content,
+                ))
                 .into_any_element()
         };
         let body = div()
@@ -521,7 +557,6 @@ impl Render for SettingsDialog {
                     .role(Role::Dialog)
                     .aria_label(tr("common.settings"))
                     .debug_selector(|| "settings".into())
-                    .track_focus(&self.focus_handle)
                     .on_key_down(cx.listener(Self::on_key_down))
                     .absolute()
                     .top(px(metrics.inset))
@@ -552,7 +587,8 @@ impl Render for SettingsDialog {
                                 panel.children(super::mcp::save_warning(&self.app, cx))
                             })
                             .child(with_top_edge(body, &self.body_scroll, BODY_SCROLL_DIVIDER)),
-                    ),
+                    )
+                    .focus_trap("settings-keyboard", &self.focus_handle),
             )
     }
 }

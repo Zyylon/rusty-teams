@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::key_stops::PLAIN_FIELD;
 use gpui_kit::component::{
     ActiveTheme as _,
     button::{Button, ButtonVariants as _},
@@ -69,6 +70,7 @@ pub fn text_field(
     cx: &App,
 ) -> Div {
     div()
+        .key_context(PLAIN_FIELD)
         .w_full()
         .h(px(FIELD_HEIGHT))
         .px(px(12.))
@@ -98,6 +100,7 @@ pub fn text_field(
 
 pub fn boxed(content: impl IntoElement, invalid: bool, cx: &App) -> Div {
     div()
+        .key_context(PLAIN_FIELD)
         .w_full()
         .px(px(12.))
         .py(px(8.))

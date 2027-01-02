@@ -2220,6 +2220,11 @@ impl AppShell {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
+            // A button of the settings can go with what it changed.
+            None if let Some(settings) = &self.settings_dialog => {
+                let handle = settings.focus_handle(cx);
+                window.focus(&handle, cx)
+            }
             // Its buttons wait for the answer to a change, and a button that waits has no focus.
             None if let Some(meeting) = self.uncovered_meeting() => {
                 window.focus(&meeting.focus_handle(cx), cx)

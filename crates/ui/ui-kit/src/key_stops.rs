@@ -13,14 +13,37 @@ const RING_RADIUS: f32 = 6.;
 
 thread_local! {
     static WANTED: Cell<bool> = const { Cell::new(false) };
+    /// A scroll area in this frame moved to its stop, and an area around it is still to come.
+    static INNER_SCROLLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The Tab key stops at the controls that `draw` builds with `on_press`, and at its links.
 pub fn with_key_stops<T>(wanted: bool, draw: impl FnOnce() -> T) -> T {
-    let outer = WANTED.replace(wanted);
-    let drawn = draw();
-    WANTED.set(outer);
-    drawn
+    let _stops = KeyStopsGuard {
+        outer: WANTED.replace(wanted),
+    };
+    draw()
+}
+
+/// The same for what is built until the guard goes, for the `render` of a view: it is drawn later
+/// than what holds it, and so not within its `with_key_stops`. Give the guard a name such as
+/// `_stops`, as `let _ =` drops it at once.
+#[must_use]
+pub fn keep_key_stops() -> KeyStopsGuard {
+    KeyStopsGuard {
+        outer: WANTED.replace(true),
+    }
+}
+
+/// Goes back to what was wanted before.
+pub struct KeyStopsGuard {
+    outer: bool,
+}
+
+impl Drop for KeyStopsGuard {
+    fn drop(&mut self) {
+        WANTED.set(self.outer);
+    }
 }
 
 pub fn key_stops_wanted() -> bool {
@@ -64,7 +87,7 @@ impl StopArea {
     pub fn stop_with_keyboard(&self, window: &Window) -> Option<Bounds<Pixels>> {
         let (area, stop) = (self.place.get(), window.focused_bounds()?);
         let is_inside = area.contains(&stop.origin) && area.contains(&stop.bottom_right());
-        is_inside.then_some(stop)
+        (is_inside && !stop.is_empty()).then_some(stop)
     }
 
     /// The same for a key, which can come after a frame that didn't draw the area.
@@ -82,6 +105,7 @@ impl StopArea {
                 let stop = self.stop_with_keyboard(window);
                 self.drawn_stop.set(stop);
                 if window.last_input_was_keyboard()
+                    && !field_shows_keyboard(window)
                     && let Some(stop) = stop
                 {
                     let place = stop.dilate(px(RING_WIDTH));
@@ -95,6 +119,16 @@ impl StopArea {
         .absolute()
         .inset_0()
     }
+}
+
+/// The key context around a text field without a border, which doesn't show that it has the
+/// keyboard.
+pub const PLAIN_FIELD: &str = "PlainField";
+
+fn field_shows_keyboard(window: &Window) -> bool {
+    let contexts = window.context_stack();
+    let is_field = (contexts.last()).is_some_and(|focused| focused.contains("Input"));
+    is_field && !contexts.iter().any(|around| around.contains(PLAIN_FIELD))
 }
 
 /// What a scroll area leaves free around its stop, for a ring outside the stop.
@@ -150,6 +184,11 @@ impl StopScroll {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // The list inside moves its rows in this frame. The next one knows where the stop is.
+        if INNER_SCROLLED.get() {
+            return;
+        }
+        let stop = stop.filter(|stop| !stop.is_empty());
         let focused = window.focused(cx).filter(|_| stop.is_some());
         let is_new = *self.shown.borrow() != focused;
         let is_list = (focused.as_ref()).is_some_and(|stop| self.lists.contains(stop));
@@ -164,7 +203,10 @@ impl StopScroll {
     }
 
     pub fn scroll_to(&self, place: Bounds<Pixels>, axis: Axis, window: &mut Window, cx: &mut App) {
-        show_in(&self.handle, place, axis, window, cx);
+        if show_in(&self.handle, place, axis, window, cx) {
+            INNER_SCROLLED.set(true);
+            window.defer(cx, |_, _| INNER_SCROLLED.set(false));
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 //! Teams' "Manage blocked contacts".
 
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use chatsvc::emotions::user_id_from_mri;
 use gpui_kit::component::v_flex;
@@ -9,7 +10,9 @@ use gpui_kit::*;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::runtime;
-use crate::views::settings_rows::{caption, control_row, listed_row, note_row, text_button};
+use crate::views::settings_rows::{
+    caption, control_row, listed_row, note_row, row_key, text_button,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 struct BlockedContact {
@@ -105,22 +108,21 @@ impl BlockedContactsView {
         .detach();
     }
 
-    fn contact_row(
-        &self,
-        index: usize,
-        contact: &BlockedContact,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn contact_row(&self, contact: &BlockedContact, cx: &mut Context<Self>) -> AnyElement {
         let mri = contact.mri.clone();
-        let button = text_button(("settings-unblock", index), tr("settings.chats.unblock"))
-            .on_press(cx.listener(move |this, _, _, cx| this.unblock(mri.clone(), cx)));
+        let button = text_button(
+            row_key("settings-unblock", &mri),
+            tr("settings.chats.unblock"),
+        )
+        .on_press(cx.listener(move |this, _, _, cx| this.unblock(mri.clone(), cx)));
         let row = control_row(contact.name.clone(), "", button);
-        listed_row(("settings-blocked-contact", index), row).into_any_element()
+        listed_row(row_key("settings-blocked-contact", &contact.mri), row).into_any_element()
     }
 }
 
 impl Render for BlockedContactsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let note = |key: &str| note_row(tr(key), "").aria_live_polite();
         let rows = match &self.contacts {
             Contacts::Loading => vec![note("settings.chats.blocked_loading").into_any_element()],
@@ -130,8 +132,7 @@ impl Render for BlockedContactsView {
             }
             Contacts::Ready(contacts) => contacts
                 .iter()
-                .enumerate()
-                .map(|(index, contact)| self.contact_row(index, contact, cx))
+                .map(|contact| self.contact_row(contact, cx))
                 .collect(),
         };
         v_flex()

@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::{SpokenControl as _, read_news};
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -348,6 +349,7 @@ impl SignInBrowserForm {
 
 impl Render for SignInBrowserForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let saved = self.saved.clone();
         let saved_usable = self.saved_usable;
         let missing_saved = matches!(saved, SignInBrowser::Program(_)) && !saved_usable;

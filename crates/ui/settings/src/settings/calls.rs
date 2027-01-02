@@ -106,6 +106,8 @@ fn caption_attribution_row(
                     identify_me,
                 )
                 .opacity(0.5)
+                // It keeps the keyboard while it is saved.
+                .on_press_nothing()
                 .into_any_element()
             } else {
                 let app = app.clone();

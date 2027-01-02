@@ -1,4 +1,5 @@
 use app_ui_kit::copied::CopyButton;
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, joined, open_words, read_heading, read_text,
 };
@@ -666,6 +667,7 @@ fn read_preview_text(path: &Path) -> std::io::Result<ReadPreview> {
 
 impl Render for HelpView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let previewing = self.preview.is_some();
         v_flex()
             .w_full()

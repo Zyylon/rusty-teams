@@ -46,7 +46,7 @@ fn paste_files(visual: &mut VisualTestContext, names: &[&str]) {
     visual.write_to_clipboard(ClipboardItem {
         entries: vec![files],
     });
-    visual.simulate_keystrokes("ctrl-v");
+    visual.simulate_keystrokes("secondary-v");
     wait(visual, 5);
 }
 

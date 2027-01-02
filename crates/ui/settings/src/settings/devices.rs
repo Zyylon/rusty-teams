@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::keep_key_stops;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -851,6 +852,7 @@ fn labelled(name: String, control: impl IntoElement) -> Stateful<Div> {
 
 impl Render for DevicesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let report_on = self.app.read(cx).call_report_enabled;
         let report_app = self.app.clone();
         v_flex()

@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::{StopArea, StopScroll};
 use app_ui_kit::spoken::{SpokenControl as _, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -309,9 +310,10 @@ fn element_id(section: SettingsSection) -> &'static str {
     }
 }
 
-pub struct NavLayout {
+pub struct NavLayout<'a> {
     pub width: f32,
     pub padding_y: f32,
+    pub scroll: &'a StopScroll,
 }
 
 pub struct NavSearch<'a> {
@@ -322,7 +324,7 @@ pub struct NavSearch<'a> {
 pub fn render_nav(
     active: SettingsSection,
     agents_available: bool,
-    layout: NavLayout,
+    layout: NavLayout<'_>,
     search: NavSearch<'_>,
     on_select: impl Fn(SettingsSection, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
@@ -349,6 +351,7 @@ pub fn render_nav(
             .gap(px(ITEM_GAP))
             .children(items)
     };
+    let (before, after) = layout.scroll.around(Axis::Vertical);
     v_flex()
         .debug_selector(|| "settings/nav".into())
         .w(px(layout.width))
@@ -375,12 +378,15 @@ pub fn render_nav(
                 .w_full()
                 .px(px(NAV_PADDING_X))
                 .pb(px(10.))
-                .child(search.input),
+                .relative()
+                .child(search.input)
+                .child(StopArea::default().ring()),
         )
         .child(
             v_flex()
                 .id("settings-sections")
                 .role(Role::TabList)
+                .relative()
                 .w_full()
                 .flex_1()
                 .min_h(px(0.))
@@ -392,7 +398,9 @@ pub fn render_nav(
                         .flex_1()
                         .min_h(px(0.))
                         .overflow_y_scrollbar()
+                        .track_scroll(&layout.scroll.handle)
                         .gap(px(ITEM_GAP))
+                        .child(before)
                         .child(group(teams))
                         .when(nothing_found, |groups| {
                             groups.child(
@@ -430,7 +438,8 @@ pub fn render_nav(
                                         .child(read_text("settings-nav-own", "RUSTY TEAMS")),
                                 )
                                 .child(group(rusty))
-                        }),
+                        })
+                        .child(after),
                 )
                 .when(help_shown || about_shown, |nav| {
                     nav.child(
@@ -453,7 +462,8 @@ pub fn render_nav(
                                 )
                             }),
                     )
-                }),
+                })
+                .child(StopArea::default().ring()),
         )
 }
 

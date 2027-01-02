@@ -1,4 +1,5 @@
 use agents::{AgentAction, AgentBackend, AgentProfile, Environment, OutputFormat};
+use app_ui_kit::key_stops::keep_key_stops;
 use app_ui_kit::spoken::{SpokenControl as _, announcement, counted, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -1256,6 +1257,7 @@ impl AgentsSettings {
 
 impl Render for AgentsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         match self.page {
             Page::List => self.list_page(cx).into_any_element(),
             Page::Agent => self.agent_page(window, cx).into_any_element(),

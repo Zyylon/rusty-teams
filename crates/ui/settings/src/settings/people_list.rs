@@ -1,5 +1,6 @@
 //! A list of people kept on the account, with a search field to add somebody.
 
+use app_ui_kit::key_stops::{PLAIN_FIELD, keep_key_stops};
 use app_ui_kit::spoken::SpokenControl as _;
 use std::collections::HashMap;
 
@@ -14,7 +15,9 @@ use crate::i18n::tr;
 use crate::runtime;
 use crate::theme;
 use crate::views::new_chat::NewChatDraft;
-use crate::views::settings_rows::{Detail, control_row, listed_row, stacked_field, text_button};
+use crate::views::settings_rows::{
+    Detail, control_row, listed_row, row_key, stacked_field, text_button,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeopleKind {
@@ -193,9 +196,11 @@ impl PeopleList {
 
 impl Render for PeopleList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _stops = keep_key_stops();
         let listed = self.listed(cx);
         let picker = listed.is_some().then(|| {
             div()
+                .key_context(PLAIN_FIELD)
                 .rounded(px(6.))
                 .bg(theme::surface_raised())
                 .child(self.picker.clone())
@@ -210,10 +215,11 @@ impl Render for PeopleList {
             })
             .collect();
         people.sort_by_key(|(name, _)| name.to_lowercase());
-        let rows = people.into_iter().enumerate().map(|(index, (name, mri))| {
-            let button = text_button(("settings-remove-person", index), tr("common.remove"))
+        let rows = people.into_iter().map(|(name, mri)| {
+            let row = row_key("settings-person", &mri);
+            let button = text_button(row_key("settings-remove-person", &mri), tr("common.remove"))
                 .on_press(cx.listener(move |list, _, _, cx| list.change(mri.clone(), false, cx)));
-            listed_row(("settings-person", index), control_row(name, "", button))
+            listed_row(row, control_row(name, "", button))
         });
         v_flex()
             .w_full()
