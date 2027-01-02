@@ -106,6 +106,15 @@ pub fn thread_url(thread_id: &str) -> String {
     )
 }
 
+/// One member of a personal `19:…` conversation.
+pub fn thread_member_url(thread_id: &str, mri: &str) -> String {
+    format!(
+        "{CHATSVC_THREADS}/{}/members/{}",
+        encode_component(thread_id),
+        encode_component(mri)
+    )
+}
+
 fn encode_component(value: &str) -> String {
     percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }

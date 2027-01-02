@@ -522,13 +522,28 @@ impl AppState {
         let Some(chat) = self.chat_record(chat_id) else {
             return;
         };
-        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
-            return;
+        let personal = (self.engine.is_none() && !self.mode.demo && !self.mode.read_only)
+            .then(|| self.personal_session.clone())
+            .flatten();
+        let engine_or_demo = match &personal {
+            Some(_) => None,
+            None => match self.chat_action_engine(cx) {
+                Some(engine_or_demo) => engine_or_demo,
+                None => return,
+            },
         };
+        // Before the store write, so a sync on its way cannot undo it.
+        let personal = personal.map(|session| {
+            let pending = crate::personal_sync::PendingAccept::begin(&session, chat_id);
+            (session, pending)
+        });
         let mut accepted = chat.clone();
         accepted.request = Some(false);
         let _ = self.store.upsert_chats(std::slice::from_ref(&accepted));
         self.show_changed_chat(chat_id, cx);
+        if let Some((session, pending)) = personal {
+            return self.accept_personal_chat(session, pending, chat, person_id, cx);
+        }
         let Some(engine) = engine_or_demo else {
             return self.read_kept_unread(chat_id, cx);
         };
@@ -537,6 +552,45 @@ impl AppState {
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.accept_chat"),
             async move { engine.accept_chat(&chat_id, person_id.as_deref()).await },
+            move |state, cx| state.change_chat(&chat.id, |now| now.request = chat.request, cx),
+            move |state, cx| state.read_kept_unread(&accepted_id, cx),
+            cx,
+        );
+    }
+
+    fn accept_personal_chat(
+        &mut self,
+        session: session::Session,
+        pending: crate::personal_sync::PendingAccept,
+        chat: ChatRecord,
+        person_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let person = person_id.map(|person_id| {
+            let name = (chat.members.iter())
+                .find(|member| member.user_id.as_deref() == Some(person_id))
+                .map(|member| member.display_name.clone())
+                .filter(|name| !crate::personal_sync::is_placeholder_name(name))
+                .unwrap_or_else(|| chat.display_title());
+            (person_id.to_owned(), name)
+        });
+        let me = self.directory.me.as_ref().map(|me| me.user_id.clone());
+        let (chat_id, accepted_id) = (chat.id.clone(), chat.id.clone());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.accept_chat"),
+            async move {
+                use chatsvc::personal::chat_requests::{accept_group, accept_person};
+                let _pending = pending;
+                match (person, me) {
+                    (Some((id, name)), _) => accept_person(&session, &id, &name).await?,
+                    (None, Some(me)) => accept_group(&session, &chat_id, &me).await?,
+                    (None, None) => {
+                        let reason = "the id of the own account is not known yet";
+                        return Err(chatsvc::Error::UnexpectedAnswer(reason.into()).into());
+                    }
+                }
+                Ok(())
+            },
             move |state, cx| state.change_chat(&chat.id, |now| now.request = chat.request, cx),
             move |state, cx| state.read_kept_unread(&accepted_id, cx),
             cx,
@@ -1985,10 +2039,10 @@ mod tests {
         assert!(!state.mute_writes.contains_key("c5"));
     }
 
-    #[gpui_kit::test]
-    fn personal_set_chat_muted_sends_alerts_sets_meeting_answer_and_reverts_on_error(
-        cx: &mut TestAppContext,
-    ) {
+    /// A personal page that answers with `statuses` in turn, and the scripts it was sent.
+    fn personal_session(
+        statuses: &[u16],
+    ) -> (session::Session, Arc<std::sync::Mutex<Vec<String>>>) {
         use session::{
             App, BoxFuture, Diagnosis, OpenedTab, Session, SessionConfig, TabChannel, Transport,
         };
@@ -2038,10 +2092,10 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        cx.update(gpui_kit::init);
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let statuses = Arc::new(Mutex::new(VecDeque::from([200, 200, 500])));
+        let statuses = Arc::new(Mutex::new(
+            statuses.iter().copied().collect::<VecDeque<_>>(),
+        ));
         let tab = Arc::new(MockPersonalTab {
             seen: seen.clone(),
             statuses,
@@ -2049,6 +2103,76 @@ mod tests {
         let session = crate::runtime::handle()
             .block_on(Session::with_transport(tab, SessionConfig::for_personal()))
             .unwrap();
+        (session, seen)
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_request_is_accepted_on_a_personal_account(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let (session, seen) = personal_session(&[200, 200, 500]);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let request = |id: &str, kind: &str| {
+            let mut asked = chat(id, kind);
+            asked.request = Some(true);
+            asked.members = vec![MemberRecord {
+                user_id: Some("mara".into()),
+                display_name: "Mara Example".into(),
+                ..MemberRecord::default()
+            }];
+            asked
+        };
+        let chats = ["person", "meeting", "refused"];
+        store.set_meta("me_user_id", "ada").unwrap();
+        store
+            .upsert_chats(&[
+                request("person", "oneOnOne"),
+                request("meeting", "meeting"),
+                request("refused", "oneOnOne"),
+            ])
+            .unwrap();
+        let mode = Mode {
+            context: crate::account_context::TeamsContext::Personal,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store.clone(), mode));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            state.reload_sidebar(cx);
+        });
+        for (index, id) in chats.into_iter().enumerate() {
+            let person = (id != "meeting").then_some("mara");
+            app.update(cx, |state, cx| {
+                state.accept_chat(id, person, cx);
+                assert!(!state.is_chat_request(id));
+            });
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let refused = id == "refused";
+            while seen.lock().unwrap().len() <= index
+                || app.read_with(cx, |state, _| state.is_chat_request(id)) != refused
+            {
+                assert!(std::time::Instant::now() < end, "{id}");
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        app.read_with(cx, |state, _| {
+            assert!(!state.is_chat_request("person") && !state.is_chat_request("meeting"));
+        });
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].contains("buddylist/TflContacts/managebuddies"));
+        assert!(seen[0].contains("8:live:mara") && seen[0].contains("Mara Example"));
+        assert!(seen[1].contains("/threads/meeting/members/8%3Alive%3Aada"));
+        assert!(seen[1].contains(r#""relationshipState":"Accepted""#));
+    }
+
+    #[gpui_kit::test]
+    fn personal_set_chat_muted_sends_alerts_sets_meeting_answer_and_reverts_on_error(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let (session, seen) = personal_session(&[200, 200, 500]);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let chat_id = "19:meeting@thread.v2";
         store.upsert_chats(&[chat(chat_id, "meeting")]).unwrap();

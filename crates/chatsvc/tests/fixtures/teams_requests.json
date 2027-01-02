@@ -960,6 +960,20 @@
       "path": "v1/threads/{conversation}/members/{person}",
       "body": { "relationshipState": "Accepted" }
     },
+    "accept the chat of a person on a personal account": {
+      "source": "web worker of teams.live.com/v2 (2027-01-02), inner~2 `addInviterToBuddyGroup`, inner~4 `managebuddies`",
+      "service": "personal middle tier",
+      "method": "POST",
+      "path": "beta/contacts/buddylist/TflContacts/managebuddies?migrationRequested=true&federatedContactsSupported=true&ggEnabled=true&skipBuddylistFetch=true",
+      "body": { "add": [{ "mri": "<string>", "displayName": "<string>" }] }
+    },
+    "accept a group chat on a personal account": {
+      "source": "web worker of teams.live.com/v2 (2027-01-02), inner~2 `setMemberProperty`, inner~4 `setMemberProperty_${r}`",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": { "relationshipState": "Accepted" }
+    },
     "pin apps to the app bar": {
       "source": "web worker inner~0 `beta/users/apps/pinned`, with all pinned apps each time",
       "service": "middle tier",

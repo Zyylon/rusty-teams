@@ -233,6 +233,38 @@ pub(crate) fn finish_personal_mute(session: &Session, chat_id: &str) {
     session.extension::<PersonalMutePending>().finish(chat_id);
 }
 
+/// The same for chat requests the user accepts.
+#[derive(Default)]
+struct PersonalAcceptPending(PersonalMutePending);
+
+impl PersonalAcceptPending {
+    /// A listing from before an accept still names the chat a request; the store keeps its own.
+    fn skip_stale(&self, chats: &mut [store::ChatRecord], snapshot: &HashMap<String, u64>) {
+        for chat in chats {
+            if chat.request.is_some() && self.0.is_stale(&chat.id, snapshot) {
+                chat.request = None;
+            }
+        }
+    }
+}
+
+/// Held while an accept is on its way.
+pub(crate) struct PendingAccept(Arc<PersonalAcceptPending>, String);
+
+impl PendingAccept {
+    pub(crate) fn begin(session: &Session, chat_id: &str) -> Self {
+        let pending = session.extension::<PersonalAcceptPending>();
+        pending.0.begin(chat_id);
+        Self(pending, chat_id.to_owned())
+    }
+}
+
+impl Drop for PendingAccept {
+    fn drop(&mut self) {
+        self.0.0.finish(&self.1);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PersonalMuteState {
     muted: bool,
@@ -817,6 +849,8 @@ async fn sync_once(
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
     let mute_snapshot = session.extension::<PersonalMutePending>().snapshot();
+    let accepts = session.extension::<PersonalAcceptPending>();
+    let accept_snapshot = accepts.0.snapshot();
     let show_progress = !cache.full_conversations_synced;
     let max_pages = if show_progress {
         MAX_CONVERSATION_PAGES
@@ -1015,6 +1049,7 @@ async fn sync_once(
 
     to_read.extend(refresh.iter().cloned());
     set_chats_to_read(store, &to_read);
+    accepts.skip_stale(&mut chats, &accept_snapshot);
     let changed_chats: Vec<_> = chats
         .iter()
         .filter(|chat| chat_changed(stored.get(store, &chat.id).as_ref(), chat))
@@ -1661,6 +1696,7 @@ fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord
         || stored.member_summary != incoming.member_summary
         || stored.members != incoming.members
         || stored.bots != incoming.bots
+        || (incoming.request.is_some() && stored.request != incoming.request)
         || !same_millis(stored.last_message_at, incoming.last_message_at)
         // The store keeps the line when the listed message has none of its own (a call, a
         // departure, a rename); its newer time still counts above.
@@ -1877,6 +1913,8 @@ fn merge_chats(
                     existing.picture_url = incoming.picture_url;
                     existing.picture_known = incoming.picture_known;
                 }
+                // Only chatsvc says whether a chat waits for an answer.
+                existing.request = incoming.request.or(existing.request);
                 if incoming.last_message_at > existing.last_message_at {
                     // A newer time asks for the chat's messages. Without a message it can read
                     // (a property change, a type it cannot map), the other list's line stays
@@ -3081,7 +3119,7 @@ fn chat_needs_messages(
         .unwrap_or(true)
 }
 
-fn is_placeholder_name(name: &str) -> bool {
+pub(crate) fn is_placeholder_name(name: &str) -> bool {
     let trimmed = name.trim();
     trimmed.is_empty() || trimmed == "?" || trimmed == UNKNOWN_USER_NAME
 }
@@ -3285,6 +3323,48 @@ mod tests {
             Some("other@example.test"),
             Some("user-other"),
         ));
+    }
+
+    #[test]
+    fn a_chat_in_both_lists_keeps_its_request_mark() {
+        let listed = |request| store::ChatRecord {
+            id: "c1".into(),
+            kind: "oneOnOne".into(),
+            title: "Mara Example".into(),
+            request,
+            ..store::ChatRecord::default()
+        };
+        let store = Store::open_in_memory().unwrap();
+        for request in [true, false] {
+            let merged = merge_chats(vec![listed(None)], vec![listed(Some(request))]);
+            store_changed_chats(&store, &merged);
+            let stored = store.chat("c1").unwrap().unwrap();
+            assert_eq!(stored.request, Some(request));
+        }
+    }
+
+    #[test]
+    fn a_listing_from_before_an_accept_does_not_bring_the_request_back() {
+        let pending = PersonalAcceptPending::default();
+        let listed = |request| store::ChatRecord {
+            id: "c1".into(),
+            request: Some(request),
+            ..store::ChatRecord::default()
+        };
+        let request_after = |snapshot: &HashMap<String, u64>| {
+            let mut chats = [listed(true)];
+            pending.skip_stale(&mut chats, snapshot);
+            chats[0].request
+        };
+        let before = pending.0.snapshot();
+        assert_eq!(request_after(&before), Some(true));
+        pending.0.begin("c1");
+        assert_eq!(request_after(&pending.0.snapshot()), None);
+        pending.0.finish("c1");
+        assert_eq!(request_after(&before), None);
+        assert_eq!(request_after(&pending.0.snapshot()), Some(true));
+        // Accepted in another client: nothing else of the chat changed.
+        assert!(chat_changed(Some(&listed(true)), &listed(false)));
     }
 
     #[test]

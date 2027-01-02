@@ -129,6 +129,7 @@ fn check(name: &str, request: &Request) {
     let service = match expected["service"].as_str() {
         Some("presence") => PRESENCE_SERVICE,
         Some("personal") => PERSONAL_SERVICE,
+        Some("personal middle tier") => "https://teams.live.com/api/mt/",
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
         Some("live share") => LIVE_SHARE,
@@ -962,6 +963,15 @@ async fn a_chat_request_is_answered_as_teams_does() {
         .accept_person(PERSON));
     sent!("accept a group chat", |requests| requests
         .accept_group(CHAT, PERSON));
+    let person = format!("8:orgid:{PERSON}");
+    check(
+        "accept the chat of a person on a personal account",
+        &chatsvc::personal::chat_requests::accept_person_request(&person, "Mara Example"),
+    );
+    check(
+        "accept a group chat on a personal account",
+        &chatsvc::personal::chat_requests::accept_group_request(CHAT, &person),
+    );
     sent!("block a person", |requests| requests.block(PERSON));
     sent!("unblock a person", |requests| requests.unblock(PERSON));
     sent!("add a VIP", |requests| requests
