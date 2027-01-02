@@ -248,6 +248,7 @@ impl AppState {
                 state.may_block_colleagues = policy.may_block_colleagues;
                 state.reports = policy.reports;
                 state.allow_immersive_reader = policy.allow_immersive_reader;
+                state.allow_group_pictures = policy.allow_group_pictures;
                 state.allow_channel_email = policy.allow_channel_email;
                 state.student = policy.student;
                 state.may_add_emoji = policy.create_custom_emoji;

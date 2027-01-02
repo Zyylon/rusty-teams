@@ -378,7 +378,7 @@ impl ConversationView {
                             }
                         };
                         let avatar = spec_avatar(directory, &spec, 36., theme::surface());
-                        lead = Some(if editable {
+                        lead = Some(if editable && app.allow_group_pictures {
                             let (app, chat_id) = (self.app.clone(), chat_id.clone());
                             div()
                                 .id("group-picture-button")

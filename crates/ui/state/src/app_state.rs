@@ -631,6 +631,7 @@ pub struct AppState {
     /// Without an engine, in the demo, everything can be reported.
     pub(crate) reports: chatsvc::message_report::ReportRights,
     pub allow_immersive_reader: bool,
+    pub allow_group_pictures: bool,
     pub(crate) allow_channel_email: bool,
     pub(crate) suggests_replies: bool,
     /// By chat, what Teams last suggested there.
@@ -1259,6 +1260,7 @@ impl AppState {
                 false => Default::default(),
             },
             allow_immersive_reader: true,
+            allow_group_pictures: true,
             allow_channel_email: false,
             suggests_replies: false,
             suggested_replies: HashMap::new(),

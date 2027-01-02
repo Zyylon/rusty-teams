@@ -1,8 +1,8 @@
 //! The pictures that Teams offers in the dialog of a group picture.
 
 use app_conversation::views::group_picture::{
-    GROUP_PICTURE_BACK, GROUP_PICTURE_DIALOG, GROUP_PICTURE_EMOJI_BUTTON, GROUP_PICTURE_REMOVE,
-    GROUP_PICTURE_SAVE, PictureOf, open_group_picture_dialog,
+    GROUP_PICTURE_BACK, GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_EMOJI_BUTTON,
+    GROUP_PICTURE_REMOVE, GROUP_PICTURE_SAVE, PictureOf, open_group_picture_dialog,
 };
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::calls_page_key_tests::press_key;
 use super::chat_list_speech_tests::nodes;
 use super::dialog_speech_tests::{chat, focused, show};
+use crate::app_state::Selection;
 use crate::demo::RELEASE_CHAT;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
@@ -92,6 +93,25 @@ fn a_picture_of_teams_is_chosen_with_the_mouse_and_the_keyboard(cx: &mut TestApp
     press_key(&mut visual, "space");
     collect(&mut visual, None);
     assert_eq!(chosen(&mut visual), ["Celebration"]);
+}
+
+#[gpui_kit::test]
+fn the_organization_can_forbid_group_pictures(cx: &mut TestAppContext) {
+    let (mut visual, app) = chat(cx);
+    let mut allow = |allowed: bool| {
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.allow_group_pictures = allowed;
+                state.select(Selection::Chat(RELEASE_CHAT.into()), cx);
+                state.changed(cx);
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        visual.debug_bounds(GROUP_PICTURE_BUTTON).is_some()
+    };
+    assert!(allow(true));
+    assert!(!allow(false));
 }
 
 #[gpui_kit::test]

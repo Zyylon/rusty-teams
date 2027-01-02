@@ -33,6 +33,8 @@ pub struct MessagingPolicy {
     /// Recording a video clip.
     pub allow_video_messages: bool,
     pub allow_immersive_reader: bool,
+    /// Changing the picture of a group chat.
+    pub allow_group_pictures: bool,
     /// Blocking somebody of the own organization.
     pub may_block_colleagues: bool,
     /// Channels can have an email address.
@@ -66,6 +68,7 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
         allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
         allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
         allow_immersive_reader: flag("allowImmersiveReader").unwrap_or(true),
+        allow_group_pictures: flag("allowCustomGroupChatAvatars").unwrap_or(true),
         may_block_colleagues: told(
             "teamsMessagingConfiguration",
             "enableInOrganizationChatControl",
@@ -174,6 +177,8 @@ mod tests {
         assert!(!silent.allow_video_messages);
         assert!(silent.allow_immersive_reader);
         assert!(!policy(json!({"allowImmersiveReader": false})).allow_immersive_reader);
+        assert!(silent.allow_group_pictures);
+        assert!(!policy(json!({"allowCustomGroupChatAvatars": false})).allow_group_pictures);
         assert!(!silent.allow_channel_email && !silent.student);
     }
 
