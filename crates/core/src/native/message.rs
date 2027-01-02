@@ -239,7 +239,9 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
     )
 }
 
-pub(crate) fn with_personal_item_fragment(url: &str, item_id: &str) -> Option<String> {
+/// The address of a personal OneDrive file with its id, which a download needs. `None` for any
+/// other address or an id that cannot be part of one.
+pub fn with_personal_item_fragment(url: &str, item_id: &str) -> Option<String> {
     let item_id = item_id.trim();
     if item_id.is_empty() || item_id.contains(['/', '\\', '?', '#', '&']) {
         return None;

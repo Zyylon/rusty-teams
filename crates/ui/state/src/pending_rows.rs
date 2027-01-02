@@ -1,4 +1,5 @@
 use chrono::{DateTime, Local, Utc};
+use teams_core::native::with_personal_item_fragment;
 use teams_core::{FileCard, QuoteInfo};
 
 use crate::outgoing::{Outgoing, OutgoingImage};
@@ -90,7 +91,11 @@ pub fn pending_row(
                 kind: file.kind,
                 content_type: None,
                 size: Some(file.size),
-                open_url: file.reference.content_url.clone(),
+                open_url: with_personal_item_fragment(
+                    &file.reference.content_url,
+                    &file.reference.attachment_id,
+                )
+                .unwrap_or_else(|| file.reference.content_url.clone()),
             })
             .collect(),
         subject: outgoing.subject.clone(),
@@ -120,20 +125,13 @@ mod tests {
     use super::*;
     use crate::outgoing::ReplyPreview;
 
-    #[test]
-    fn a_pending_reply_shows_its_quote_before_the_server_echo() {
-        let outgoing = Outgoing {
+    fn outgoing(text: &str) -> Outgoing {
+        Outgoing {
             banner: None,
-            draft: Draft::plain("agreed"),
+            draft: Draft::plain(text),
             subject: None,
             mentions: Vec::new(),
-            replies: ["message-1", "message-2"]
-                .map(|id| ReplyPreview {
-                    message_id: id.to_owned(),
-                    author: "Grace".to_owned(),
-                    excerpt: "earlier".to_owned(),
-                })
-                .to_vec(),
+            replies: Vec::new(),
             edit: None,
             images: Vec::new(),
             files: Vec::new(),
@@ -143,7 +141,19 @@ mod tests {
             limit_replies: false,
             cross_post_channels: Vec::new(),
             cards: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_pending_reply_shows_its_quote_before_the_server_echo() {
+        let mut outgoing = outgoing("agreed");
+        outgoing.replies = ["message-1", "message-2"]
+            .map(|id| ReplyPreview {
+                message_id: id.to_owned(),
+                author: "Grace".to_owned(),
+                excerpt: "earlier".to_owned(),
+            })
+            .to_vec();
         let row = pending_row(
             "key".to_owned(),
             "chat".to_owned(),
@@ -156,5 +166,35 @@ mod tests {
             row.blocks[..],
             [Block::Reply { .. }, Block::Reply { .. }, _]
         ));
+    }
+
+    #[test]
+    fn a_file_can_be_downloaded_while_its_message_is_sent() {
+        const ID: &str = "11111111-2222-3333-4444-555555555555";
+        let open_url = |url: &str| {
+            let mut outgoing = outgoing("");
+            outgoing.files.push(crate::outgoing::OutgoingFile {
+                name: "notes.md".into(),
+                size: 1,
+                kind: teams_core::FileKind::Other,
+                reference: teams_core::FileReference {
+                    attachment_id: ID.into(),
+                    content_url: url.into(),
+                    name: "notes.md".into(),
+                },
+                uploaded: None,
+                access: None,
+            });
+            let (key, chat) = ("key".to_owned(), "chat".to_owned());
+            let row = pending_row(key, chat, None, Utc::now(), &outgoing, Delivery::Sending);
+            row.files[0].open_url.clone()
+        };
+        let personal = open_url(
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft Teams Chat Files/notes.md",
+        );
+        let download = chatsvc::personal::personal_content_download_url(&personal);
+        assert!(download.is_some_and(|url| url.contains(&format!("UniqueId={ID}"))));
+        let work = "https://contoso.sharepoint.com/sites/demo/notes.md";
+        assert_eq!(open_url(work), work);
     }
 }
