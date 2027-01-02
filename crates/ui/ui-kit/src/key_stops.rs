@@ -163,17 +163,28 @@ impl StopScroll {
         }
     }
 
-    /// Scrolls no further than it has to.
     pub fn scroll_to(&self, place: Bounds<Pixels>, axis: Axis, window: &mut Window, cx: &mut App) {
-        let view = self.handle.bounds();
-        let by = distance_into(axis_part(view, axis), axis_part(place, axis));
-        if by == px(0.) {
-            return;
-        }
-        let offset = self.handle.offset().apply_along(axis, |offset| offset + by);
-        self.handle.set_offset(offset);
-        window.defer(cx, |window, _| window.refresh());
+        show_in(&self.handle, place, axis, window, cx);
     }
+}
+
+/// Scrolls an area no further than it has to, so that this place of the window is in view. Tells
+/// whether it moved.
+pub fn show_in(
+    area: &ScrollHandle,
+    place: Bounds<Pixels>,
+    axis: Axis,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let by = distance_into(axis_part(area.bounds(), axis), axis_part(place, axis));
+    if by == px(0.) {
+        return false;
+    }
+    let offset = area.offset().apply_along(axis, |offset| offset + by);
+    area.set_offset(offset);
+    window.defer(cx, |window, _| window.refresh());
+    true
 }
 
 /// The content of an area that scrolls down and keeps its own handle: it shows the stop that the

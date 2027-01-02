@@ -18,12 +18,13 @@ use super::calendar_month::timed_events;
 use super::calendar_view::{
     event_fill, event_menu, event_title, join_time_is_now, open_meeting_on, status_bar,
 };
+use super::meeting_keys::{MeetingMarks, Stop, Stops, Target};
 use super::new_meeting_dialog::open_new_meeting;
 use super::spoken_event::{SpokenEvent, event_id, near_day, spoken_day};
 use crate::CalendarState;
 use crate::app_state::AppState;
 use crate::call::history::duration_label;
-use crate::call::week_grid::{WeekDay, event_look, is_effective_all_day};
+use crate::call::week_grid::{WeekDay, all_day_dates, event_look, is_effective_all_day};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::widgets::icon;
@@ -78,11 +79,35 @@ fn agenda_rows(days: &[WeekDay], events: &[CalendarEvent], now: DateTime<Utc>) -
     rows
 }
 
+fn stop_id(day: NaiveDate, events: &[CalendarEvent], index: usize) -> SharedString {
+    format!("calendar-agenda-{day}-{}", event_id(events, index)).into()
+}
+
+fn agenda_stops(rows: &[AgendaRow], events: &[CalendarEvent]) -> Stops {
+    let mut column = 0;
+    let stops = rows.iter().filter_map(|row| match row {
+        AgendaRow::Day(_) => {
+            column += 1;
+            None
+        }
+        AgendaRow::Event { day, index } => {
+            let event = events.get(*index)?;
+            let stop = Stop {
+                column,
+                minute: 0,
+                target: Target::Meeting(Rc::new(event.clone())),
+            };
+            Some((stop_id(*day, events, *index), stop))
+        }
+        AgendaRow::Now | AgendaRow::Empty(_) => None,
+    });
+    Rc::new(stops.collect())
+}
+
 pub(super) struct AgendaDraw<'a> {
     pub calendar: &'a Entity<CalendarState>,
     pub state: &'a Entity<AppState>,
-    pub days: &'a [WeekDay],
-    pub events: Vec<CalendarEvent>,
+    pub marks: MeetingMarks,
     pub colors: Vec<Hsla>,
     pub now: DateTime<Utc>,
     pub send_response: bool,
@@ -92,9 +117,12 @@ pub(super) struct AgendaList {
     list: ListState,
     rows: Vec<AgendaRow>,
     events: Rc<Vec<CalendarEvent>>,
+    stops: Stops,
 }
 
 struct RowDraw {
+    marks: MeetingMarks,
+    list: ListState,
     calendar: Entity<CalendarState>,
     state: Entity<AppState>,
     events: Rc<Vec<CalendarEvent>>,
@@ -118,6 +146,7 @@ impl AgendaList {
             list,
             rows: Vec::new(),
             events: Rc::default(),
+            stops: Stops::default(),
         }
     }
 
@@ -125,18 +154,53 @@ impl AgendaList {
         self.list.scroll_to(ListOffset::default());
     }
 
-    pub(super) fn render(&mut self, draw: AgendaDraw) -> Div {
-        let rows = agenda_rows(draw.days, &draw.events, draw.now);
-        if rows != self.rows || *self.events != draw.events {
+    /// The meetings that the keys go through. Call it before `render`.
+    pub(super) fn stops(
+        &mut self,
+        days: &[WeekDay],
+        events: &[CalendarEvent],
+        now: DateTime<Utc>,
+    ) -> Stops {
+        let rows = agenda_rows(days, events, now);
+        if rows != self.rows || *self.events != events {
             let top = self.list.logical_scroll_top();
             self.list.reset(rows.len());
             if rows.first() == self.rows.first() {
                 self.list.scroll_to(top);
             }
             self.rows = rows;
-            self.events = Rc::new(draw.events);
+            self.events = Rc::new(events.to_vec());
+            self.stops = agenda_stops(&self.rows, events);
         }
+        self.stops.clone()
+    }
+
+    /// Scrolls no further than it has to, so that the meeting is below the pinned day.
+    pub(super) fn show(&self, stop: usize) {
+        let is_meeting = |row: &AgendaRow| matches!(row, AgendaRow::Event { .. });
+        let meetings = self.rows.iter().enumerate();
+        let Some((row, _)) = meetings.filter(|(_, row)| is_meeting(row)).nth(stop) else {
+            return;
+        };
+        let Some(place) = self.list.bounds_for_item(row) else {
+            self.list.scroll_to(ListOffset {
+                item_ix: row.saturating_sub(1),
+                offset_in_item: px(0.),
+            });
+            return;
+        };
+        show_below_day(&self.list, place);
+    }
+
+    /// For the way with the keys. The mouse loads more days when it scrolls.
+    pub(super) fn ends_soon_after(&self, stop: usize) -> bool {
+        stop + ROWS_AHEAD >= self.stops.len()
+    }
+
+    pub(super) fn render(&mut self, draw: AgendaDraw) -> Div {
         let row = RowDraw {
+            marks: draw.marks,
+            list: self.list.clone(),
             calendar: draw.calendar.clone(),
             state: draw.state.clone(),
             events: self.events.clone(),
@@ -185,6 +249,17 @@ impl AgendaList {
                     .block_mouse_except_scroll()
                     .bg(theme::surface())
             }))
+    }
+}
+
+/// The day pinned at the top covers the first row.
+fn show_below_day(list: &ListState, place: Bounds<Pixels>) {
+    let view = list.viewport_bounds();
+    let to_top = place.top() - view.top() - px(DAY_HEIGHT);
+    let to_bottom = place.bottom() - view.bottom();
+    let by = to_top.min(to_bottom.max(px(0.)));
+    if by != px(0.) {
+        list.scroll_by(by);
     }
 }
 
@@ -293,6 +368,9 @@ impl RowDraw {
             .collect::<Vec<_>>()
             .join(" · ");
         let subject_tag = format!("calendar-event/{}", event.subject);
+        let stop = stop_id(day, &self.events, index);
+        let goes_on = all_day_dates(event, Local).0 != day;
+        let today = self.now.with_timezone(&Local).date_naive();
         let (open_state, open_event) = (self.calendar.clone(), Rc::new(event.clone()));
         let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
         let send_response = self.send_response;
@@ -302,10 +380,9 @@ impl RowDraw {
             .pb(px(6.))
             .child(
                 h_flex()
-                    .id(SharedString::from(format!(
-                        "calendar-agenda-{day}-{}",
-                        event_id(&self.events, index)
-                    )))
+                    .id(stop.clone())
+                    // As in the week: else the window gives the keyboard back to where it was before the press.
+                    .block_mouse_except_scroll()
                     .debug_selector(move || subject_tag)
                     .w_full()
                     .items_stretch()
@@ -369,9 +446,19 @@ impl RowDraw {
                         id: "spoken".into(),
                         calendar: self.calendar.clone(),
                         event: open_event.clone(),
-                        whose: None,
+                        place: goes_on.then(|| spoken_day(day, today)),
+                        has_keyboard: self.marks.is_on(&stop),
                     })
-                    .child(self.actions(day, event, cx))
+                    .child(self.actions(day, event, self.marks.is_chosen(&stop), cx))
+                    .map(|card| {
+                        let list = self.list.clone();
+                        // The list can't be moved while it is drawn.
+                        let show = move |place, window: &mut Window, cx: &mut App| {
+                            let list = list.clone();
+                            window.defer(cx, move |_, _| show_below_day(&list, place))
+                        };
+                        self.marks.mark(card, stop, 8., show)
+                    })
                     .tooltip(event_tooltip(event))
                     .on_click({
                         let event = open_event;
@@ -391,7 +478,8 @@ impl RowDraw {
             .into_any_element()
     }
 
-    fn actions(&self, day: NaiveDate, event: &CalendarEvent, cx: &App) -> Div {
+    /// With `are_stops` the Tab key reaches them.
+    fn actions(&self, day: NaiveDate, event: &CalendarEvent, are_stops: bool, cx: &App) -> Div {
         let id = |name: &str| SharedString::from(format!("{name}-{}-{day}", event.object_id));
         let in_meeting = (event.thread_id.as_deref())
             .is_some_and(|thread_id| self.state.read(cx).is_in_meeting_of(thread_id));
@@ -404,6 +492,7 @@ impl RowDraw {
                 .small()
                 .ghost()
                 .icon(IconName::MessageSquare)
+                .tab_stop(are_stops)
                 .tooltip(tr("calendar.view.chat_with_participants"))
                 .accessibility_label(joined([
                     tr("calendar.view.chat_with_participants"),
@@ -420,6 +509,7 @@ impl RowDraw {
             let (state, event) = (self.state.clone(), event.clone());
             Button::new(id("calendar-agenda-join"))
                 .small()
+                .tab_stop(are_stops)
                 .map(|button| {
                     if live {
                         button.primary()

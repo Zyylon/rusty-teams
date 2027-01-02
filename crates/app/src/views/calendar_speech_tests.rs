@@ -25,7 +25,7 @@ pub(super) fn change_calendar(
     collect(visual, None);
 }
 
-fn november(day: u32) -> NaiveDate {
+pub(super) fn november(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
 }
 
@@ -47,7 +47,7 @@ pub(super) fn calendar_page(cx: &mut TestAppContext) -> (VisualTestContext, Enti
     (visual, app)
 }
 
-fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, span: CalendarSpan) {
+pub(super) fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, span: CalendarSpan) {
     change_calendar(visual, app, |calendar, cx| {
         calendar.set_calendar_span(span, cx)
     });
@@ -70,7 +70,7 @@ fn is_ticked(visual: &mut VisualTestContext, calendar: &str) -> Value {
 
 const FULL_VIEW: &str = "Open meeting details in the full view";
 /// The answer on the card of an open meeting.
-const OPEN_CARD: &str = "RSVP, Accepted";
+pub(super) const OPEN_CARD: &str = "RSVP, Accepted";
 /// The name of the meeting on this Monday of November 2026.
 fn standup(day: u32) -> String {
     let time = "9:30 AM - 9:45 AM, Mara Lindqvist, Microsoft Teams meeting";
@@ -263,7 +263,7 @@ fn the_menu_of_a_calendar_opens_without_a_mouse(cx: &mut TestAppContext) {
 
 /// Meetings that run now side by side, in columns with no room to draw Join. They stay within the
 /// day, or each would have a second block.
-fn running_side_by_side(count: usize) -> Vec<CalendarEvent> {
+pub(super) fn running_side_by_side(count: usize) -> Vec<CalendarEvent> {
     let now = Local::now();
     let midnight = |date: NaiveDate| {
         let midnight = date.and_time(NaiveTime::MIN);

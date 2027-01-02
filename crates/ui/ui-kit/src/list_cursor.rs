@@ -16,6 +16,8 @@ use crate::theme;
 const RING_INSET: f32 = 6.;
 pub const RING_WIDTH: f32 = 2.;
 const RING_RADIUS: f32 = 8.;
+/// How much of the top of a row surely belongs to it: a meeting of one minute shows no more.
+const MENU_EDGE: f32 = 1.;
 
 /// Where a row lies in its list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,6 +155,24 @@ fn with_wanted_menu(ring: Div, wanted: &Rc<Cell<bool>>) -> AnyElement {
     .into_any_element()
 }
 
+/// The click goes to the top of the row, as far as it is in view. Another row can lie over the rest.
+fn with_menu_at_top(ring: Div, wanted: &Rc<Cell<bool>>) -> AnyElement {
+    if !wanted.get() {
+        return ring.into_any_element();
+    }
+    let wanted = wanted.clone();
+    ring.on_prepaint(move |row, window, cx| {
+        let mut seen = row.intersect(&window.content_mask().bounds);
+        seen.size.height = seen.size.height.min(px(MENU_EDGE));
+        window.defer(cx, move |window, cx| {
+            if wanted.take() && !seen.is_empty() {
+                open_menu_in(seen, window, cx);
+            }
+        });
+    })
+    .into_any_element()
+}
+
 /// Whether the list has to move to show the whole row.
 fn scroll_to(spot: RowSpot, scroll: &ScrollHandle) -> bool {
     let shown = -f32::from(scroll.offset().y);
@@ -273,6 +293,7 @@ impl ListCursor {
         if rows.is_empty() {
             return;
         }
+        self.ring.cancel_menu();
         self.settle(rows);
         let to = self.place.saturating_add_signed(by).min(rows.len() - 1);
         self.row = Some(rows[to].0.clone());
@@ -474,6 +495,14 @@ pub struct ListMarks {
 }
 
 impl ListMarks {
+    /// For a list that doesn't start at its first row, while no row is chosen.
+    pub fn starting_at(self, row: SharedString) -> Self {
+        ListMarks {
+            row: Some(row),
+            ..self
+        }
+    }
+
     /// For a plain list that draws all its rows: it moves once it is known where the row is.
     pub fn reveal_in(mut self, scroll: &ScrollHandle) -> Self {
         self.reveal_in = Some(scroll.clone());
@@ -507,6 +536,46 @@ impl ListMarks {
         let inset = px(self.ring_inset);
         let ring = || row_ring(self.tag).left(inset).right(inset);
         (self.is_on(row)).then(|| ring().top_0().bottom_0())
+    }
+
+    /// A ring over the edge of a row that is no line of a list, such as a meeting of a calendar.
+    /// `show` moves it into view.
+    pub fn ring_over(
+        &self,
+        row: &str,
+        radius: f32,
+        show: Option<impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static>,
+    ) -> Option<AnyElement> {
+        if !self.is_on(row) {
+            return None;
+        }
+        let paint = canvas(
+            |_, _, _| {},
+            move |place, _, window, _| {
+                if window.last_input_was_keyboard() {
+                    let ring = outline(place, theme::text(), BorderStyle::Solid)
+                        .border_widths(px(RING_WIDTH))
+                        .corner_radii(px(radius));
+                    window.paint_quad(ring);
+                }
+            },
+        );
+        let tag = self.tag;
+        let ring = div()
+            .debug_selector(move || tag.into())
+            .absolute()
+            .inset_0()
+            // Takes no room, or what measures the ring lies below it.
+            .child(paint.absolute().size_full());
+        Some(match show {
+            Some(show) => ring
+                .on_prepaint(move |place, window, cx| {
+                    show(place, window, cx);
+                    window.defer(cx, |window, _| window.refresh());
+                })
+                .into_any_element(),
+            None => with_menu_at_top(ring, &self.menu_wanted),
+        })
     }
 
     /// For a row that opens its menu itself.

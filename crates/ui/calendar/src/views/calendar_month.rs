@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use super::calendar_event_dialog::{event_tooltip, open_calendar_event};
 use super::calendar_view::{event_menu, event_title};
+use super::meeting_keys::{MeetingMarks, Stop, Stops, Target};
 use super::spoken_event::{SpokenEvent, event_id, spoken_day};
 use crate::CalendarState;
 use crate::call::week_grid::{
@@ -53,8 +54,84 @@ fn more_label(hidden: usize) -> String {
     app_base::ui_locale::tr_args("calendar.view.more", &args)
 }
 
+/// What a day of the month has room for below its all-day bars.
+struct CellMeetings {
+    timed: Vec<usize>,
+    /// How many are only counted in "+2 more".
+    hidden: usize,
+}
+
+fn cell_meetings(day: &WeekDay, position: usize, bars: &[AllDayBar]) -> CellMeetings {
+    let lanes = shown_lanes(bars);
+    let covers = |bar: &&AllDayBar| (bar.first..=bar.last).contains(&position);
+    let hidden_bars = (bars.iter().filter(covers))
+        .filter(|bar| bar.lane >= lanes)
+        .count();
+    let mut timed = timed_events(day);
+    let hidden_timed = timed.len().saturating_sub(VISIBLE_EVENTS - lanes);
+    timed.truncate(VISIBLE_EVENTS - lanes);
+    CellMeetings {
+        timed,
+        hidden: hidden_bars + hidden_timed,
+    }
+}
+
+fn shown_lanes(bars: &[AllDayBar]) -> usize {
+    all_day_lanes(bars).min(VISIBLE_EVENTS)
+}
+
+fn chip_id(date: NaiveDate, events: &[CalendarEvent], index: usize) -> SharedString {
+    format!("calendar-month-{date}-{}", event_id(events, index)).into()
+}
+
+fn bar_id(first_day: NaiveDate, events: &[CalendarEvent], index: usize) -> SharedString {
+    format!("calendar-month-{first_day}-bar-{}", event_id(events, index)).into()
+}
+
+fn day_id(date: NaiveDate) -> SharedString {
+    format!("calendar-month-{date}-day").into()
+}
+
+fn more_id(date: NaiveDate) -> SharedString {
+    format!("calendar-month-{date}-more").into()
+}
+
+/// Each day from top to bottom: its number, what it has room for, and the count of the rest.
+pub(super) fn month_stops(days: &[WeekDay], events: &[CalendarEvent]) -> Stops {
+    let of_week = |(week, days): (usize, &[WeekDay])| -> Vec<(SharedString, Stop)> {
+        let bars = all_day_bars(days);
+        let of_day = |(position, day): (usize, &WeekDay)| {
+            let stop = |target| Stop {
+                column: week * 7 + position,
+                minute: 0,
+                target,
+            };
+            let meeting = |index: usize| stop(Target::Meeting(Rc::new(events[index].clone())));
+            let mut starting: Vec<&AllDayBar> = bars
+                .iter()
+                .filter(|bar| bar.first == position && bar.lane < shown_lanes(&bars))
+                .collect();
+            starting.sort_by_key(|bar| bar.lane);
+            let cell = cell_meetings(day, position, &bars);
+            let day_itself = || stop(Target::Day(day.date));
+            let mut stops = vec![(day_id(day.date), day_itself())];
+            stops.extend((starting.iter().map(|bar| bar.event_index)).map(|index| {
+                let id = bar_id(day.date, events, index);
+                (id, meeting(index))
+            }));
+            let timed = cell.timed.iter();
+            stops.extend(timed.map(|index| (chip_id(day.date, events, *index), meeting(*index))));
+            stops.extend((cell.hidden > 0).then(|| (more_id(day.date), day_itself())));
+            stops
+        };
+        days.iter().enumerate().flat_map(of_day).collect()
+    };
+    Rc::new(days.chunks(7).enumerate().flat_map(of_week).collect())
+}
+
 fn event_chip(
     state: &Entity<CalendarState>,
+    marks: &MeetingMarks,
     id: SharedString,
     event: &CalendarEvent,
     color: Hsla,
@@ -80,7 +157,9 @@ fn event_chip(
     let time = start.map(|start| clock_label(&start));
     let subject_tag = format!("calendar-event/{}", event.subject);
     h_flex()
-        .id(id)
+        .id(id.clone())
+        // As in the week: else the window gives the keyboard back to where it was before the press.
+        .block_mouse_except_scroll()
         .debug_selector(move || subject_tag)
         .h(px(CHIP_HEIGHT))
         .flex_none()
@@ -106,8 +185,10 @@ fn event_chip(
             id: "spoken".into(),
             calendar: state.clone(),
             event: open_event.clone(),
-            whose: None,
+            place: None,
+            has_keyboard: marks.is_on(&id),
         })
+        .map(|chip| marks.mark(chip, id, 6., |_, _, _| {}))
         .tooltip(event_tooltip(event))
         // The chip opens its meeting; the rest of the cell opens the day.
         .on_click(move |_, window, cx| {
@@ -124,20 +205,22 @@ fn event_chip(
 #[allow(clippy::too_many_arguments)]
 fn day_cell(
     state: &Entity<CalendarState>,
+    marks: &MeetingMarks,
     day: &WeekDay,
     events: &[CalendarEvent],
     colors: &[Hsla],
     shown_month: NaiveDate,
     today: NaiveDate,
     send_response: bool,
-    (bar_lanes, hidden_bars): (usize, usize),
+    meetings: CellMeetings,
+    bar_lanes: usize,
 ) -> Stateful<Div> {
     let date = day.date;
     let in_month = date.month() == shown_month.month();
     let is_today = date == today;
-    let indexes = timed_events(day);
-    let shown_timed = VISIBLE_EVENTS - bar_lanes;
-    let hidden = hidden_bars + indexes.len().saturating_sub(shown_timed);
+    let CellMeetings { timed, hidden } = meetings;
+    let (day_id, more_id) = (day_id(date), more_id(date));
+    let (on_day, on_more) = (marks.is_on(&day_id), marks.is_on(&more_id));
     let number = if date.day() == 1 {
         format!(
             "{} {}",
@@ -173,7 +256,9 @@ fn day_cell(
                 div()
                     .id("day")
                     .button_named(spoken_date.clone())
+                    .when(on_day, |day| day.aria_active_descendant())
                     .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open_day(cx))
+                    .relative()
                     .h(px(DAY_NUMBER_SIZE))
                     .min_w(px(DAY_NUMBER_SIZE))
                     .px(px(6.))
@@ -195,7 +280,8 @@ fn day_cell(
                             theme::text_faint()
                         })
                     })
-                    .child(number),
+                    .child(number)
+                    .map(|day| marks.mark(day, day_id, DAY_NUMBER_SIZE / 2., |_, _, _| {})),
             ),
         )
         // Room for the all-day bars, which the week row draws on top.
@@ -203,14 +289,12 @@ fn day_cell(
             cell.child(div().flex_none().h(px(lanes_height(bar_lanes))))
         })
         .children(
-            indexes
+            timed
                 .iter()
-                .take(shown_timed)
                 .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
                 .map(|(index, event, color)| {
-                    let id = event_id(events, index);
-                    let id = SharedString::from(format!("calendar-month-{date}-{id}"));
-                    event_chip(state, id, event, color, send_response, None)
+                    let id = chip_id(date, events, index);
+                    event_chip(state, marks, id, event, color, send_response, None)
                 }),
         )
         .when(hidden > 0, |cell| {
@@ -218,11 +302,14 @@ fn day_cell(
                 div()
                     .id("more")
                     .button_named(joined([more_label(hidden), spoken_date]))
+                    .when(on_more, |more| more.aria_active_descendant())
                     .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open_from_more(cx))
+                    .relative()
                     .px(px(6.))
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
-                    .child(more_label(hidden)),
+                    .child(more_label(hidden))
+                    .map(|more| marks.mark(more, more_id, 6., |_, _, _| {})),
             )
         })
         .on_click(move |_, _, cx| {
@@ -234,6 +321,7 @@ fn day_cell(
 /// this week, as Outlook draws it.
 fn week_bar(
     state: &Entity<CalendarState>,
+    marks: &MeetingMarks,
     week: &[WeekDay],
     bar: &AllDayBar,
     events: &[CalendarEvent],
@@ -244,10 +332,7 @@ fn week_bar(
     let color = *colors.get(bar.event_index)?;
     let columns = week.len() as f32;
     let first_day = week.get(bar.first)?.date;
-    let id = SharedString::from(format!(
-        "calendar-month-{first_day}-bar-{}",
-        event_id(events, bar.event_index)
-    ));
+    let id = bar_id(first_day, events, bar.event_index);
     Some(
         div()
             .absolute()
@@ -261,6 +346,7 @@ fn week_bar(
             .px(px(CELL_PADDING))
             .child(event_chip(
                 state,
+                marks,
                 id,
                 event,
                 color,
@@ -301,8 +387,9 @@ fn week_number_cell(week_num: u32) -> Div {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn month_grid(
+pub(super) fn month_grid(
     state: &Entity<CalendarState>,
+    marks: &MeetingMarks,
     start: NaiveDate,
     days: &[WeekDay],
     events: &[CalendarEvent],
@@ -317,32 +404,30 @@ pub fn month_grid(
     let mut rows = v_flex().flex_1().min_h_0().w_full();
     for week in days.chunks(7) {
         let bars = all_day_bars(week);
-        let bar_lanes = all_day_lanes(&bars).min(VISIBLE_EVENTS);
+        let bar_lanes = shown_lanes(&bars);
         let week_num = week.first().map(|day| week_number(day.date, first_day));
         let mut row = h_flex().size_full();
         for (position, day) in week.iter().enumerate() {
             if position > 0 {
                 row = row.child(vertical_line());
             }
-            let hidden_bars = bars
-                .iter()
-                .filter(|bar| bar.lane >= bar_lanes && (bar.first..=bar.last).contains(&position))
-                .count();
             row = row.child(day_cell(
                 state,
+                marks,
                 day,
                 events,
                 colors,
                 shown_month,
                 today,
                 send_response,
-                (bar_lanes, hidden_bars),
+                cell_meetings(day, position, &bars),
+                bar_lanes,
             ));
         }
         let shown_bars = bars
             .iter()
             .filter(|bar| bar.lane < bar_lanes)
-            .filter_map(|bar| week_bar(state, week, bar, events, colors, send_response));
+            .filter_map(|bar| week_bar(state, marks, week, bar, events, colors, send_response));
         rows = rows.child(horizontal_line()).child(
             h_flex()
                 .flex_1()

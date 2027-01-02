@@ -18,6 +18,8 @@ mod button_speech_tests;
 #[cfg(test)]
 mod calendar_list_key_tests;
 #[cfg(test)]
+mod calendar_meeting_key_tests;
+#[cfg(test)]
 mod calendar_speech_tests;
 #[cfg(test)]
 mod call_key_tests;

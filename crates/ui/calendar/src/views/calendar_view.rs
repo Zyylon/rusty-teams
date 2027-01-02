@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::show_in;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, joined, read_heading, read_news, read_text,
 };
@@ -29,10 +30,13 @@ use super::calendar_event_dialog::{
     can_answer, event_tooltip, known_details, marked_if_cancelled, open_calendar_event,
 };
 use super::calendar_filter::{self, CalendarFilter};
-use super::calendar_month::month_grid;
+use super::calendar_month::{month_grid, month_stops};
 use super::calendar_picker;
 use super::forward_meeting_dialog::open_forward_meeting;
 use super::join_dialog::open_join_with_id;
+use super::meeting_keys::{
+    MeetingKey, MeetingKeys, MeetingMarks, ShownDays, Stop, Stops, Target, show_beside_hours,
+};
 use super::meeting_proposal_card::meeting_proposal_cards;
 use super::new_meeting_dialog::{
     open_meeting_copy, open_new_all_day_meeting, open_new_meeting, open_new_meeting_at,
@@ -269,6 +273,60 @@ struct Panel {
     colors: Vec<Hsla>,
 }
 
+/// The title has no weekday for a day, and only a month for a list that moves by weeks.
+fn spoken_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) -> String {
+    match span {
+        CalendarSpan::Day | CalendarSpan::Agenda => spoken_day(start, Local::now().date_naive()),
+        _ => span.title(start, layout),
+    }
+}
+
+/// Each day from top to bottom, one calendar after the other.
+fn week_stops(panels: &[Panel]) -> Stops {
+    let of_panel = |(place, panel): (usize, &Panel)| -> Vec<(SharedString, Stop)> {
+        let mut bars = all_day_bars(&panel.days);
+        bars.sort_by_key(|bar| bar.lane);
+        let of_day = |(position, day): (usize, &WeekDay)| {
+            let stop = |index: usize, minute| Stop {
+                column: place * panel.days.len() + position,
+                minute,
+                target: Target::Meeting(Rc::new(panel.events[index].clone())),
+            };
+            let starting = bars.iter().filter(|bar| bar.first == position);
+            let mut stops: Vec<_> = starting
+                .map(|bar| {
+                    let id = event_id(&panel.events, bar.event_index);
+                    let before_midnight = -1;
+                    (
+                        bar_stop(place, &id, day.date),
+                        stop(bar.event_index, before_midnight),
+                    )
+                })
+                .collect();
+            let mut blocks: Vec<&WeekBlock> = day.blocks.iter().collect();
+            blocks.sort_by_key(|block| (block.start_minute, block.lane));
+            stops.extend(blocks.into_iter().map(|block| {
+                let id = event_id(&panel.events, block.event_index);
+                (
+                    block_stop(place, &id, day.date),
+                    stop(block.event_index, block.start_minute),
+                )
+            }));
+            stops
+        };
+        panel.days.iter().enumerate().flat_map(of_day).collect()
+    };
+    Rc::new(panels.iter().enumerate().flat_map(of_panel).collect())
+}
+
+fn bar_stop(panel: usize, event_id: &str, day: NaiveDate) -> SharedString {
+    format!("{panel}-all-day-{event_id}-{day}").into()
+}
+
+fn block_stop(panel: usize, event_id: &str, day: NaiveDate) -> SharedString {
+    format!("{panel}-block-{event_id}-{day}").into()
+}
+
 impl Panel {
     /// The colleague of this calendar, `None` for the user's own.
     fn whose(&self) -> Option<String> {
@@ -321,8 +379,11 @@ pub struct CalendarView {
     dragged: bool,
     /// Where the last frame put the user's own day columns.
     day_columns: Rc<RefCell<Vec<(NaiveDate, Bounds<Pixels>)>>>,
-    /// Focus for the hour grid, so Escape can drop the picked block.
-    grid_focus: FocusHandle,
+    /// The keyboard among the meetings. It also lets Escape drop the picked block.
+    meeting_keys: MeetingKeys,
+    all_day_scroll: ScrollHandle,
+    /// The keyboard went to a meeting outside the hours in view.
+    moved_by_keys: Rc<Cell<bool>>,
     pub(super) picker_keys: PickerKeys,
     /// True when Calendar is hidden or covered by an app overlay.
     covered: bool,
@@ -380,7 +441,9 @@ impl CalendarView {
             all_day_open: false,
             dragged: false,
             day_columns: Rc::default(),
-            grid_focus: cx.focus_handle(),
+            meeting_keys: MeetingKeys::new(cx),
+            all_day_scroll: ScrollHandle::new(),
+            moved_by_keys: Rc::default(),
             picker_keys: PickerKeys::new(cx),
             covered: false,
             _observation: observation,
@@ -456,6 +519,9 @@ impl CalendarView {
                 return;
             }
         }
+        if self.moved_by_keys.take() {
+            self.follow_now.note_manual_scroll();
+        }
         if self.skip_manual_check {
             self.skip_manual_check = false;
         } else if self.follow_now.active
@@ -520,7 +586,9 @@ impl CalendarView {
     }
 
     pub fn has_focus(&self, window: &Window) -> bool {
-        self.focus_handle.is_focused(window) || self.grid_focus.is_focused(window)
+        self.focus_handle.is_focused(window)
+            || self.meeting_keys.is_clicked(window)
+            || self.meeting_keys.has_focus(window)
     }
 
     pub fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
@@ -921,7 +989,7 @@ impl CalendarView {
             // Capture runs before the context menu notes which element to give focus
             // back to, so Escape reaches the grid after the menu closes.
             .capture_any_mouse_down(cx.listener(|view, _: &MouseDownEvent, window, cx| {
-                window.focus(&view.grid_focus, cx)
+                view.meeting_keys.take_click(window, cx)
             }))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1021,13 +1089,6 @@ impl CalendarView {
             CalendarSpan::Month => ("calendar.view.previous_month", "calendar.view.next_month"),
             _ => ("calendar.view.previous_week", "calendar.view.next_week"),
         };
-        // The title has no weekday for a day, and only a month for a list that moves by weeks.
-        let one_day = matches!(span, CalendarSpan::Day | CalendarSpan::Agenda);
-        let spoken_dates = if one_day {
-            spoken_day(start, Local::now().date_naive())
-        } else {
-            span.title(start, layout)
-        };
         let pane_shown = !self.calendar.read(cx).calendar_prefs.pane_hidden;
         let creates = self.creates_meetings(cx);
         h_flex()
@@ -1037,7 +1098,10 @@ impl CalendarView {
             .items_center()
             .gap(px(8.))
             .px(px(16.))
-            .child(announcement("calendar-shown", spoken_dates))
+            .child(announcement(
+                "calendar-shown",
+                spoken_dates(span, start, layout),
+            ))
             .when(!compact, |header| {
                 header.child(
                     Button::new("calendar-pane-toggle")
@@ -1447,9 +1511,96 @@ impl CalendarView {
             }))
     }
 
+    /// Scrolls to an all-day bar.
+    fn show_bar(&self, gutter: f32) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + use<> {
+        let (lines, panels) = (self.all_day_scroll.clone(), self.panel_scroll.clone());
+        move |place, window, cx| {
+            show_in(&lines, place, Axis::Vertical, window, cx);
+            show_beside_hours(&panels, place, gutter, window, cx);
+        }
+    }
+
+    /// Scrolls to a meeting in the hours, which no longer follow the current time then.
+    fn show_block(&self, gutter: f32) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + use<> {
+        let (hours, panels) = (self.scroll.clone(), self.panel_scroll.clone());
+        let moved = self.moved_by_keys.clone();
+        move |place, window, cx| {
+            if show_in(&hours, place, Axis::Vertical, window, cx) {
+                moved.set(true);
+            }
+            show_beside_hours(&panels, place, gutter, window, cx);
+        }
+    }
+
+    /// Escape drops what the mouse is doing, the other keys go through the meetings.
+    fn on_meeting_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_taken = match event.keystroke.key.as_str() {
+            "escape" => self.drop_drag_or_slot(cx),
+            _ => self.go_to_meeting(event, window, cx),
+        };
+        if is_taken {
+            cx.stop_propagation();
+        }
+    }
+
+    fn drop_drag_or_slot(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.cancel_event_drag(cx) || self.cancel_all_day_drag(cx) {
+            return true;
+        }
+        let had_slot = self.slot_selection.is_some();
+        if had_slot {
+            self.clear_slot_selection(cx);
+        }
+        had_slot
+    }
+
+    fn go_to_meeting(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(key) = self.meeting_keys.key(event, window) else {
+            return false;
+        };
+        if let MeetingKey::Open(target) = key {
+            let calendar = self.calendar.clone();
+            window.defer(cx, move |window, cx| target.open(&calendar, window, cx));
+        }
+        self.load_days_ahead(cx);
+        cx.notify();
+        true
+    }
+
+    /// The list of days gets longer before the keys are at its end.
+    fn load_days_ahead(&self, cx: &mut Context<Self>) {
+        let is_agenda = self.calendar.read(cx).calendar_week.span == CalendarSpan::Agenda;
+        let place = self.meeting_keys.place().filter(|_| is_agenda);
+        if place.is_some_and(|place| self.agenda.ends_soon_after(place)) {
+            self.calendar
+                .update(cx, |calendar, cx| calendar.extend_agenda(cx));
+        }
+    }
+
+    /// The page has the keyboard until a control of it is used.
+    fn on_page_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_on_page =
+            self.focus_handle.is_focused(window) || self.meeting_keys.is_clicked(window);
+        if is_on_page && self.meeting_keys.take_key(event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
     fn all_day_row(
         &self,
         panels: &[Panel],
+        marks: &MeetingMarks,
         send_response: bool,
         gutter: f32,
         cx: &Context<Self>,
@@ -1509,6 +1660,7 @@ impl CalendarView {
                     .h(px(shown))
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
+                    .track_scroll(&self.all_day_scroll)
                     .child(h_flex().w_full().children(
                 panels
                     .iter()
@@ -1618,10 +1770,11 @@ impl CalendarView {
                                     let (menu_state, menu_event) =
                                         (self.calendar.clone(), CalendarEvent::clone(&event));
                                     // Day-qualified id: a multi-day event has one bar per week.
+                                    let first_day = days.get(bar.first)?.date;
+                                    let event_id = event_id(events, bar.event_index);
+                                    let stop = bar_stop(index, &event_id, first_day);
                                     let id = SharedString::from(format!(
-                                        "calendar-all-day-{}-{}",
-                                        event_id(events, bar.event_index),
-                                        days.get(bar.first)?.date
+                                        "calendar-all-day-{event_id}-{first_day}"
                                     ));
                                     Some(
                                         div()
@@ -1663,7 +1816,11 @@ impl CalendarView {
                                                         id: "spoken".into(),
                                                         calendar: self.calendar.clone(),
                                                         event: event.clone(),
-                                                        whose: panel.whose(),
+                                                        place: panel.whose(),
+                                                        has_keyboard: marks.is_on(&stop),
+                                                    })
+                                                    .map(|chip| {
+                                                        marks.mark(chip, stop, 6., self.show_bar(gutter))
                                                     })
                                                     .when_some(tooltip, |chip, tooltip| {
                                                         chip.tooltip(tooltip)
@@ -1682,10 +1839,8 @@ impl CalendarView {
                                                                             .read(cx)
                                                                             .can_move_event(&press_event)
                                                                     {
-                                                                        window.focus(
-                                                                            &view.grid_focus,
-                                                                            cx,
-                                                                        );
+                                                                        view.meeting_keys
+                                                                            .take_click(window, cx);
                                                                         view.press_all_day_event(
                                                                             press_event.clone(),
                                                                             color,
@@ -1757,6 +1912,7 @@ impl CalendarView {
         &self,
         block: &WeekBlock,
         event: &CalendarEvent,
+        (marks, stop): (&MeetingMarks, SharedString),
         event_id: String,
         color: Hsla,
         day: NaiveDate,
@@ -1803,6 +1959,8 @@ impl CalendarView {
         // Day-qualified id: overnight / multi-day spans reuse object_id per column.
         let subject_tag = format!("calendar-event/{}", event.subject);
         let tooltip = self.event_drag.is_none().then(|| event_tooltip(event));
+        let show = self.show_block(self.gutter.get());
+        let has_keys = marks.is_chosen(&stop);
         div()
             .id(SharedString::from(format!(
                 "calendar-event-{event_id}-{day}"
@@ -1818,7 +1976,7 @@ impl CalendarView {
                     let resizing = view.event_drag.as_ref().is_some_and(|drag| drag.resize);
                     if movable && !resizing {
                         // So Escape reaches the grid.
-                        window.focus(&view.grid_focus, cx);
+                        view.meeting_keys.take_click(window, cx);
                         view.press_event(drag_event.clone(), color, press.position, false, cx);
                     }
                 }),
@@ -1834,7 +1992,8 @@ impl CalendarView {
                 id: "spoken".into(),
                 calendar: self.calendar.clone(),
                 event: open_event.clone(),
-                whose,
+                place: whose,
+                has_keyboard: marks.is_on(&stop),
             })
             .child(
                 h_flex()
@@ -1898,6 +2057,7 @@ impl CalendarView {
                                             )))
                                             .xsmall()
                                             .primary()
+                                            .tab_stop(has_keys)
                                             .label(tr("common.join"))
                                             .accessibility_label(joined([
                                                 tr("common.join"),
@@ -1932,13 +2092,14 @@ impl CalendarView {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, press: &MouseDownEvent, window, cx| {
-                                window.focus(&view.grid_focus, cx);
+                                view.meeting_keys.take_click(window, cx);
                                 let event = resize_event.clone();
                                 view.press_event(event, color, press.position, true, cx);
                             }),
                         ),
                 )
             })
+            .map(|block| marks.mark(block, stop, 6., show))
             .on_click(move |_, window, cx| {
                 if view.read_with(cx, |view, _| view.dragged).unwrap_or(false) {
                     return;
@@ -1955,6 +2116,7 @@ impl CalendarView {
     fn grid(
         &self,
         panels: &[Panel],
+        marks: &MeetingMarks,
         layout: &WeekLayout,
         work_minutes: (i64, i64),
         today: NaiveDate,
@@ -1988,18 +2150,6 @@ impl CalendarView {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
-            .track_focus(&self.grid_focus)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key != "escape" {
-                    return;
-                }
-                if view.cancel_event_drag(cx) || view.cancel_all_day_drag(cx) {
-                    cx.stop_propagation();
-                } else if view.slot_selection.is_some() {
-                    view.clear_slot_selection(cx);
-                    cx.stop_propagation();
-                }
-            }))
             .on_scroll_wheel(cx.listener(Self::on_grid_scroll_wheel))
             // Inside the grid, or outside it and over meetings (whose hitboxes block
             // the grid's): either way a left release ends the drag.
@@ -2113,13 +2263,16 @@ impl CalendarView {
                                                             }))
                                                     })
                                                     .map(|block| {
+                                                        let id = event_id(
+                                                            &panel.events,
+                                                            block.event_index,
+                                                        );
+                                                        let stop = block_stop(index, &id, day.date);
                                                         self.event_block(
                                                             block,
                                                             &panel.events[block.event_index],
-                                                            event_id(
-                                                                &panel.events,
-                                                                block.event_index,
-                                                            ),
+                                                            (marks, stop),
+                                                            id,
                                                             panel.colors[block.event_index],
                                                             day.date,
                                                             send_response,
@@ -2144,10 +2297,13 @@ impl CalendarView {
                                                         lane: 0,
                                                         lanes: 1,
                                                     };
+                                                    let id = event_key(&drag.event);
+                                                    let stop = block_stop(index, &id, day.date);
                                                     self.event_block(
                                                         &block,
                                                         &drag.event,
-                                                        event_key(&drag.event),
+                                                        (marks, stop),
+                                                        id,
                                                         drag.color,
                                                         day.date,
                                                         send_response,
@@ -3245,6 +3401,14 @@ impl Render for CalendarView {
             } else {
                 0.
             };
+        let stops = match span {
+            CalendarSpan::Month => month_stops(&days, &events),
+            CalendarSpan::Agenda => self.agenda.stops(&days, &events, now),
+            _ => week_stops(&panels),
+        };
+        let shown = ShownDays { span, first: start };
+        let time = dates.contains(&today).then_some(now);
+        let marks = self.meeting_keys.follow(stops, shown, time, window);
         let title_width = {
             let title = span.title(start, &layout);
             let run = window.text_style().to_run(title.len());
@@ -3271,6 +3435,10 @@ impl Render for CalendarView {
             .debug_selector(|| "shell/islands/calendar".into())
             .key_context("Calendar")
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_page_key))
+            .capture_any_mouse_down(cx.listener(|view, press, window, cx| {
+                view.meeting_keys.leave_to_mouse(press, window, cx);
+            }))
             .on_action(cx.listener(|view, _: &CalendarToToday, window, cx| {
                 view.run_shortcut(window, cx, |view, _, cx| {
                     view.calendar
@@ -3381,33 +3549,35 @@ impl Render for CalendarView {
                         cx,
                     ))
                     .map(|calendar| {
-                        if span == CalendarSpan::Month {
-                            calendar.child(
-                                month_grid(
-                                    &self.calendar,
-                                    start,
-                                    &days,
-                                    &events,
-                                    &colors,
-                                    today,
-                                    layout.weekdays(),
-                                    show_week_numbers,
-                                    send_response,
-                                )
-                                // Focus left on the week grid must stay on a drawn element.
-                                .track_focus(&self.grid_focus),
+                        let meetings = if span == CalendarSpan::Month {
+                            month_grid(
+                                &self.calendar,
+                                &marks,
+                                start,
+                                &days,
+                                &events,
+                                &colors,
+                                today,
+                                layout.weekdays(),
+                                show_week_numbers,
+                                send_response,
                             )
+                            .id("calendar-month")
                         } else if span == CalendarSpan::Agenda {
+                            if marks.has_to_scroll
+                                && let Some(stop) = self.meeting_keys.place()
+                            {
+                                self.agenda.show(stop);
+                            }
                             let list = self.agenda.render(AgendaDraw {
                                 calendar: &self.calendar,
                                 state: &self.state,
-                                days: &days,
-                                events,
+                                marks,
                                 colors,
                                 now,
                                 send_response,
                             });
-                            calendar.child(list.track_focus(&self.grid_focus))
+                            list.id("calendar-agenda")
                         } else {
                             let rows = v_flex()
                                 .size_full()
@@ -3418,9 +3588,10 @@ impl Render for CalendarView {
                                         .child(self.panel_titles(&panels, compact, gutter))
                                 })
                                 .child(self.day_headers(&panels, today, gutter, zone_labels))
-                                .child(self.all_day_row(&panels, send_response, gutter, cx))
+                                .child(self.all_day_row(&panels, &marks, send_response, gutter, cx))
                                 .child(self.grid(
                                     &panels,
+                                    &marks,
                                     &layout,
                                     work_minutes,
                                     today,
@@ -3430,21 +3601,26 @@ impl Render for CalendarView {
                                     secondary_hours,
                                     cx,
                                 ));
-                            calendar.child(
-                                h_flex()
-                                    .id("calendar-panels")
-                                    .debug_selector(|| CALENDAR_PANELS_TAG.into())
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .overflow_x_scroll()
-                                    .restrict_scroll_to_axis()
-                                    .track_scroll(&self.panel_scroll)
-                                    // The hour labels move against the scroll to stay in place.
-                                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
-                                    .child(rows),
-                            )
-                        }
+                            h_flex()
+                                .id("calendar-panels")
+                                .debug_selector(|| CALENDAR_PANELS_TAG.into())
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
+                                .track_scroll(&self.panel_scroll)
+                                // The hour labels move against the scroll to stay in place.
+                                .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                                .child(rows)
+                        };
+                        // One element in every view: the focus stays when the view changes.
+                        let name = joined([
+                            tr("calendar.filter.meetings"),
+                            spoken_dates(span, start, &layout),
+                        ]);
+                        let meetings = self.meeting_keys.hold(meetings, name);
+                        calendar.child(meetings.on_key_down(cx.listener(Self::on_meeting_key)))
                     }),
             )
     }

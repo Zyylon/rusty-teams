@@ -23,8 +23,10 @@ pub(super) struct SpokenEvent {
     pub id: SharedString,
     pub calendar: Entity<CalendarState>,
     pub event: Rc<CalendarEvent>,
-    /// The colleague in whose calendar it stands, when only its place tells.
-    pub whose: Option<String>,
+    /// What only its place tells: the colleague in whose calendar it stands, or the day.
+    pub place: Option<String>,
+    /// The arrow keys are on it.
+    pub has_keyboard: bool,
 }
 
 impl RenderOnce for SpokenEvent {
@@ -35,7 +37,8 @@ impl RenderOnce for SpokenEvent {
             .inset_0()
             .when(window.is_a11y_active(), |button| {
                 button
-                    .button_named(spoken_event(&self.event, self.whose))
+                    .when(self.has_keyboard, |button| button.aria_active_descendant())
+                    .button_named(spoken_event(&self.event, self.place))
                     .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                         let event = CalendarEvent::clone(&self.event);
                         open_calendar_event(self.calendar.clone(), event, window, cx)
@@ -77,7 +80,7 @@ pub(super) fn event_key(event: &CalendarEvent) -> String {
     format!("{account}-{calendar}-{id}-{start}-{end}-{subject}")
 }
 
-fn spoken_event(event: &CalendarEvent, whose: Option<String>) -> String {
+fn spoken_event(event: &CalendarEvent, place: Option<String>) -> String {
     let drawn_apart = event_look(event) != EventLook::Busy;
     let show_as = drawn_apart.then(|| show_as_label(event.show_as));
     // A colleague who hides the subjects has the state in their place.
@@ -89,7 +92,7 @@ fn spoken_event(event: &CalendarEvent, whose: Option<String>) -> String {
         .chain([source_label(event)])
         .chain(show_as)
         .chain(series);
-    joined(whose.into_iter().chain(details))
+    joined(place.into_iter().chain(details))
 }
 
 #[cfg(test)]
