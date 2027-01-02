@@ -7,13 +7,14 @@ use store::MessageRecord;
 use teams_core::{PinnedMessage, PolicyRule, SavedMessage};
 
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
-use crate::channel_menu::{post_pin_failure, post_pin_notice};
+use crate::channel_menu::post_pin_notice;
 use crate::format;
 use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
 use crate::rows::{MessageRow, ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
+use crate::saved_setting::{MessagePinned, MessageSaved};
 
 #[derive(Default)]
 pub struct SavedSet {
@@ -216,48 +217,7 @@ impl AppState {
     }
 
     pub fn set_saved(&mut self, entry: SavedMessage, saved: bool, cx: &mut Context<Self>) {
-        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
-            return;
-        };
-        let restore = if saved {
-            self.saved.insert(entry.clone());
-            None
-        } else {
-            self.saved.remove(&entry.conversation_id, &entry.message_id)
-        };
-        cx.emit(AppEvent::Saved);
-        cx.notify();
-        let Some(engine) = engine_or_demo else {
-            return;
-        };
-        let (conversation_id, message_id) =
-            (entry.conversation_id.clone(), entry.message_id.clone());
-        let root_id = (entry.root_id != entry.message_id).then(|| entry.root_id.clone());
-        self.run_chat_action(
-            if saved {
-                app_base::ui_locale::tr("state.label.save")
-            } else {
-                app_base::ui_locale::tr("state.label.unsave")
-            },
-            async move {
-                engine
-                    .set_saved(&conversation_id, &message_id, root_id.as_deref(), saved)
-                    .await
-            },
-            move |state, cx| {
-                if saved {
-                    state
-                        .saved
-                        .remove(&entry.conversation_id, &entry.message_id);
-                } else {
-                    state.saved.insert(restore.unwrap_or(entry));
-                }
-                cx.emit(AppEvent::Saved);
-                cx.notify();
-            },
-            |_, _| {},
-            cx,
-        );
+        self.choose(MessageSaved(entry), saved, cx);
     }
 
     pub fn refresh_pins(&mut self, chat_id: &str, cx: &mut Context<Self>) {
@@ -279,7 +239,12 @@ impl AppState {
         .detach();
     }
 
-    fn store_pins(&mut self, chat_id: &str, pins: Vec<PinnedMessage>, cx: &mut Context<Self>) {
+    pub(crate) fn store_pins(
+        &mut self,
+        chat_id: &str,
+        pins: Vec<PinnedMessage>,
+        cx: &mut Context<Self>,
+    ) {
         self.pins.insert(chat_id.to_owned(), pins);
         cx.emit(AppEvent::Pins(chat_id.to_owned()));
         cx.notify();
@@ -297,9 +262,9 @@ impl AppState {
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+        if self.chat_action_engine(cx).is_none() {
             return;
-        };
+        }
         let channel = self.channel_name(chat_id).is_some();
         if pinned
             && !channel
@@ -313,78 +278,10 @@ impl AppState {
             self.raise_notice(text, None, cx);
             return;
         }
-        let previous = self.pinned_messages(chat_id).to_vec();
-        let previous_pin =
-            (previous.iter().cloned().enumerate()).find(|(_, pin)| pin.message_id == message_id);
-        let parent_id = previous_pin
-            .as_ref()
-            .and_then(|(_, pin)| pin.parent_id.clone());
-        let mut updated: Vec<PinnedMessage> = previous
-            .iter()
-            .filter(|pin| pin.message_id != message_id)
-            .cloned()
-            .collect();
-        if pinned {
-            updated.insert(
-                0,
-                PinnedMessage {
-                    message_id: message_id.to_owned(),
-                    pinned_at: Some(Utc::now()),
-                    parent_id: None,
-                },
-            );
-        }
-        self.store_pins(chat_id, updated, cx);
-        let Some(engine) = engine_or_demo else {
-            if channel {
-                self.raise_notice(post_pin_notice(pinned), None, cx);
-            }
-            return;
-        };
-        let (owned_chat, owned_message, revert_chat) = (
-            chat_id.to_owned(),
-            message_id.to_owned(),
-            chat_id.to_owned(),
-        );
-        let revert_message = owned_message.clone();
-        let call = async move {
-            if pinned {
-                engine.pin_message(&owned_chat, &owned_message).await
-            } else {
-                engine
-                    .unpin_message(&owned_chat, &owned_message, parent_id.as_deref())
-                    .await
-            }
-        };
-        let revert = move |state: &mut Self, cx: &mut Context<Self>| {
-            // Only this one: other messages may have been pinned or unpinned meanwhile.
-            let mut pins = state.pinned_messages(&revert_chat).to_vec();
-            pins.retain(|pin| pin.message_id != revert_message);
-            if let Some((place, pin)) = previous_pin {
-                pins.insert(place.min(pins.len()), pin);
-            }
-            state.store_pins(&revert_chat, pins, cx)
-        };
-        if channel {
-            self.run_channel_action(
-                post_pin_failure(pinned),
-                call,
-                revert,
-                Some(post_pin_notice(pinned)),
-                cx,
-            );
-        } else {
-            self.run_chat_action(
-                if pinned {
-                    app_base::ui_locale::tr("state.label.pin")
-                } else {
-                    app_base::ui_locale::tr("state.label.unpin")
-                },
-                call,
-                revert,
-                |_, _| {},
-                cx,
-            );
+        let setting = MessagePinned::now(self, chat_id, message_id);
+        let only_here = self.choose(setting, pinned, cx);
+        if only_here && channel {
+            self.raise_notice(post_pin_notice(pinned), None, cx);
         }
     }
 

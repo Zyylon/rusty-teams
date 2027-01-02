@@ -1,17 +1,22 @@
-//! Settings of the account that show at once and are saved one after the other: of several quick
-//! choices only the newest goes out, and a failure goes back to what Teams has.
+//! Settings of the account, and marks of a message, that show at once and are saved one after the
+//! other: of several quick choices only the newest goes out, and a failure goes back to what Teams
+//! has.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
 use app_base::ui_locale::{tr, tr_with};
+use chrono::Utc;
 use gpui_kit::Context;
 use store::ChannelNotifications;
+use teams_core::{PinnedMessage, SavedMessage};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
-use crate::channel_menu::{channel_visibility_failure, team_visibility_failure};
+use crate::channel_menu::{
+    channel_visibility_failure, post_pin_failure, post_pin_notice, team_visibility_failure,
+};
 use crate::newest_save::{AfterSave, NewestSave};
 use crate::notice::short_error;
 
@@ -34,6 +39,16 @@ pub(crate) trait SavedSetting: Clone + 'static {
         sent: &Self::Value,
         error: Option<&teams_core::Error>,
     ) -> String;
+    /// After the last save, when what was chosen last shows. A save can have failed: then Teams
+    /// should have had that value before, but after a timeout nobody knows.
+    fn settled(
+        &self,
+        _: &mut AppState,
+        _sent: &Self::Value,
+        _worked: bool,
+        _: &mut Context<AppState>,
+    ) {
+    }
 }
 
 fn action_failed(label: &str, error: Option<&teams_core::Error>) -> String {
@@ -102,7 +117,7 @@ impl AppState {
                 }
                 match save.finish(sent.clone(), worked) {
                     // It shows, or something newer does.
-                    AfterSave::Done(_) => {}
+                    AfterSave::Done(_) => setting.settled(state, &sent, worked, cx),
                     // The engine has stored what it sent.
                     AfterSave::SendNewest(newest) => {
                         setting.show(state, &newest, cx);
@@ -302,13 +317,178 @@ impl SavedSetting for NameOfGroup {
     }
 }
 
-/// The saves that run, by the id of the channel, team or group.
+/// Whether the message is pinned in its chat or channel.
+#[derive(Clone)]
+pub(crate) struct MessagePinned {
+    pub conversation_id: String,
+    pub message_id: String,
+    /// The pin and its place before the first of the changes that run, to go back to.
+    pub before: Option<(usize, PinnedMessage)>,
+}
+
+impl MessagePinned {
+    pub fn now(state: &mut AppState, conversation_id: &str, message_id: &str) -> Self {
+        let key = (conversation_id.to_owned(), message_id.to_owned());
+        let mut pins = state.pinned_messages(conversation_id).iter().enumerate();
+        let pin = pins.find(|(_, pin)| pin.message_id == message_id);
+        let pin = pin.map(|(place, pin)| (place, pin.clone()));
+        let saves = state.setting_saves.message_pinned.entry(key).or_default();
+        if saves.save.newest().is_none() {
+            saves.before = pin;
+        }
+        MessagePinned {
+            conversation_id: conversation_id.to_owned(),
+            message_id: message_id.to_owned(),
+            before: saves.before.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct PinSave {
+    save: NewestSave<bool>,
+    before: Option<(usize, PinnedMessage)>,
+}
+
+impl SavedSetting for MessagePinned {
+    type Value = bool;
+
+    fn save<'a>(&self, state: &'a mut AppState) -> &'a mut NewestSave<bool> {
+        let key = (self.conversation_id.clone(), self.message_id.clone());
+        let saves = state.setting_saves.message_pinned.entry(key).or_default();
+        &mut saves.save
+    }
+
+    fn shown(&self, state: &AppState) -> Option<bool> {
+        Some(state.is_pinned(&self.conversation_id, &self.message_id))
+    }
+
+    /// Only this one: other messages may have been pinned or unpinned meanwhile.
+    fn show(&self, state: &mut AppState, value: &bool, cx: &mut Context<AppState>) {
+        if state.is_pinned(&self.conversation_id, &self.message_id) == *value {
+            return;
+        }
+        let mut pins = state.pinned_messages(&self.conversation_id).to_vec();
+        pins.retain(|pin| pin.message_id != self.message_id);
+        if *value {
+            let new = || PinnedMessage {
+                message_id: self.message_id.clone(),
+                pinned_at: Some(Utc::now()),
+                parent_id: None,
+            };
+            let (place, pin) = self.before.clone().unwrap_or_else(|| (0, new()));
+            pins.insert(place.min(pins.len()), pin);
+        }
+        state.store_pins(&self.conversation_id, pins, cx);
+    }
+
+    fn send(
+        &self,
+        engine: Arc<Engine>,
+        value: bool,
+    ) -> impl Future<Output = teams_core::Result<()>> + Send + 'static {
+        let (chat, message) = (self.conversation_id.clone(), self.message_id.clone());
+        let parent = (self.before.as_ref()).and_then(|(_, pin)| pin.parent_id.clone());
+        async move {
+            match value {
+                true => engine.pin_message(&chat, &message).await,
+                false => {
+                    engine
+                        .unpin_message(&chat, &message, parent.as_deref())
+                        .await
+                }
+            }
+        }
+    }
+
+    fn failure(&self, state: &AppState, sent: &bool, error: Option<&teams_core::Error>) -> String {
+        if state.channel_name(&self.conversation_id).is_some() {
+            return logged(state, post_pin_failure(*sent), error);
+        }
+        let label = match sent {
+            true => "state.label.pin",
+            false => "state.label.unpin",
+        };
+        action_failed(label, error)
+    }
+
+    fn settled(&self, state: &mut AppState, sent: &bool, worked: bool, cx: &mut Context<AppState>) {
+        if !worked {
+            state.refresh_pins(&self.conversation_id, cx);
+        } else if state.channel_name(&self.conversation_id).is_some() {
+            state.raise_notice(post_pin_notice(*sent), None, cx);
+        }
+    }
+}
+
+/// Whether the message is in the list of saved messages.
+#[derive(Clone)]
+pub(crate) struct MessageSaved(pub SavedMessage);
+
+impl SavedSetting for MessageSaved {
+    type Value = bool;
+
+    fn save<'a>(&self, state: &'a mut AppState) -> &'a mut NewestSave<bool> {
+        let key = (self.0.conversation_id.clone(), self.0.message_id.clone());
+        state.setting_saves.message_saved.entry(key).or_default()
+    }
+
+    fn shown(&self, state: &AppState) -> Option<bool> {
+        let (chat, message) = (&self.0.conversation_id, &self.0.message_id);
+        Some(state.saved.contains(chat, message))
+    }
+
+    fn show(&self, state: &mut AppState, value: &bool, cx: &mut Context<AppState>) {
+        if self.shown(state) == Some(*value) {
+            return;
+        }
+        match value {
+            true => state.saved.insert(self.0.clone()),
+            false => {
+                let (chat, message) = (&self.0.conversation_id, &self.0.message_id);
+                state.saved.remove(chat, message);
+            }
+        }
+        cx.emit(AppEvent::Saved);
+        cx.notify();
+    }
+
+    fn send(
+        &self,
+        engine: Arc<Engine>,
+        value: bool,
+    ) -> impl Future<Output = teams_core::Result<()>> + Send + 'static {
+        let entry = self.0.clone();
+        async move {
+            let root = (entry.root_id != entry.message_id).then_some(entry.root_id.as_str());
+            (engine.set_saved(&entry.conversation_id, &entry.message_id, root, value)).await
+        }
+    }
+
+    fn failure(&self, _: &AppState, sent: &bool, error: Option<&teams_core::Error>) -> String {
+        let label = match sent {
+            true => "state.label.save",
+            false => "state.label.unsave",
+        };
+        action_failed(label, error)
+    }
+
+    fn settled(&self, state: &mut AppState, _: &bool, worked: bool, cx: &mut Context<AppState>) {
+        if !worked {
+            state.refresh_saved(cx);
+        }
+    }
+}
+
+/// The saves that run, by the id of the channel, team or group, or of the chat and the message.
 #[derive(Default)]
 pub(crate) struct SettingSaves {
     channel_notifications: HashMap<String, NewestSave<ChannelNotifications>>,
     channel_shown: HashMap<String, NewestSave<bool>>,
     team_shown: HashMap<String, NewestSave<bool>>,
     group_name: HashMap<String, NewestSave<String>>,
+    message_pinned: HashMap<(String, String), PinSave>,
+    message_saved: HashMap<(String, String), NewestSave<bool>>,
     default_reactions: NewestSave<Vec<String>>,
 }
 
@@ -321,8 +501,8 @@ mod tests {
     use store::Store;
 
     use super::{
-        ChannelShown, DefaultReactions, NameOfGroup, NotificationsOfChannel, SavedSetting,
-        TeamShown,
+        ChannelShown, DefaultReactions, MessagePinned, MessageSaved, NameOfGroup,
+        NotificationsOfChannel, SavedSetting, TeamShown,
     };
     use crate::app_state::{AppState, Mode, failing_test_engine};
 
@@ -413,6 +593,87 @@ mod tests {
         assert!(notice(cx));
         goes_back(cx, &app, TeamShown("t1".into()), &[false]);
         assert!(notice(cx));
+        let message = teams_core::SavedMessage {
+            conversation_id: "group".into(),
+            message_id: "1".into(),
+            root_id: "1".into(),
+            author_id: None,
+            author_name: None,
+            preview: String::new(),
+            saved_at: chrono::Utc::now(),
+            topic: None,
+        };
+        goes_back(cx, &app, MessageSaved(message), &[true]);
+        assert!(notice(cx));
+        for conversation in ["group", "c1"] {
+            let pin = MessagePinned {
+                conversation_id: conversation.into(),
+                message_id: "1".into(),
+                before: None,
+            };
+            goes_back(cx, &app, pin, &[true]);
+            assert!(notice(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn only_a_post_in_a_channel_says_that_it_was_pinned(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            for (conversation, says_so) in [("demo-chat-jonas", false), ("demo-channel-1-1", true)]
+            {
+                let pin = MessagePinned::now(state, conversation, "1");
+                pin.settled(state, &true, true, cx);
+                assert_eq!(state.notice.take().is_some(), says_so, "{conversation}");
+            }
+        });
+    }
+
+    /// The first request fails, and then Teams has what was chosen last.
+    #[gpui_kit::test]
+    fn a_message_unpinned_and_pinned_again_at_once_stays_pinned(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = failing_test_engine(store.clone());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let key = ("chat".to_owned(), "b".to_owned());
+        let mut before = Vec::new();
+        app.update(cx, |state, cx| {
+            state.engine = Some(engine);
+            let pin = |id: &str| teams_core::PinnedMessage {
+                message_id: id.into(),
+                pinned_at: None,
+                parent_id: Some("folder".into()),
+            };
+            before = ["a", "b"].map(pin).to_vec();
+            state.store_pins("chat", before.clone(), cx);
+            state.toggle_pinned("chat", "b", cx);
+            state.toggle_pinned("chat", "b", cx);
+            assert_eq!(
+                state.setting_saves.message_pinned[&key].save.newest(),
+                Some(&true)
+            );
+        });
+        let end = Instant::now() + Duration::from_secs(10);
+        while app.read_with(cx, |state, _| {
+            state.setting_saves.message_pinned[&key]
+                .save
+                .newest()
+                .is_some()
+        }) {
+            assert!(Instant::now() < end, "never answered");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.read_with(cx, |state, _| {
+            assert_eq!(state.pinned_messages("chat"), before);
+            assert!(state.notice.is_none(), "nothing changed in the end");
+        });
     }
 
     #[gpui_kit::test]
